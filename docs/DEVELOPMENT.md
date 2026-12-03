@@ -32,9 +32,26 @@ Re-run `xcodegen generate` after adding or removing source files. Local builds a
 
 ### Coding agent hook
 
-`mlisb notify` reads one JSON object on stdin (a Claude Code `PostToolUse` payload), and if `tool_input.file_path` (or `tool_input.path`, or `tool_response.filePath`) is an existing `.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.qmd`, `.rmd` or `.mdc` file, opens it in mlisb without taking focus. It prints nothing and always exits 0, so it never slows or fails the agent's turn.
+`mlisb notify` reads one JSON object on stdin, an agent's post-tool hook payload, and opens every existing `.md`, `.markdown`, `.mdown`, `.mkd`, `.mdx`, `.qmd`, `.rmd` or `.mdc` file it names in mlisb without taking focus. It looks for paths in:
 
-`mlisb hook install` adds a `PostToolUse` hook (matcher `Write|Edit|MultiEdit`) running `<path to mlisb> notify` to `~/.claude/settings.json`. `mlisb hook uninstall` removes it. Both take `--settings PATH`. Other settings are kept, a copy of the old file is saved as `settings.json.mlisb-backup`, and a file that is not valid JSON is refused and left alone.
+- `tool_input.file_path`, `tool_input.path`, `tool_response.filePath` (Claude Code, Gemini CLI, Copilot CLI's `PostToolUse` form);
+- `toolArgs.path`, `toolArgs.file_path`, also when `toolArgs` is a JSON string (Copilot CLI's `postToolUse` form);
+- `toolCall.args.Path`, `toolCall.args.TargetFile`, `toolCall.args.AbsolutePath` (Antigravity);
+- `*** Add File:`, `*** Update File:` and `*** Move to:` lines of a patch in `tool_input.command`, `tool_input.input` or `tool_input` (Codex `apply_patch`).
+
+A relative path is resolved against the payload's `cwd`, because Antigravity runs hooks from its config folder. `notify` prints nothing, or `{}` with `--json` for agents that parse the reply as JSON, and always exits 0, so it never slows or fails the agent's turn.
+
+`mlisb hook install [AGENT...]` adds a hook running `<path to mlisb> notify` for each agent named, or with no names for each one set up on this Mac (its config folder exists; for Gemini CLI, `~/.gemini/settings.json`):
+
+| Agent | File | Hook |
+| --- | --- | --- |
+| `claude` | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `settings.json` | `hooks.PostToolUse`, matcher `Write\|Edit\|MultiEdit` |
+| `copilot` | `$COPILOT_HOME` or `~/.copilot`, `hooks/mlisb.json` (owned by mlisb) | `hooks.PostToolUse`, flat entry with `bash`, `version: 1` |
+| `codex` | `$CODEX_HOME` or `~/.codex`, `hooks.json` | `hooks.PostToolUse`, matcher `apply_patch\|Edit\|Write`; Codex runs it only after the user approves it in `/hooks` |
+| `gemini` | `~/.gemini/settings.json` | `hooks.AfterTool`, matcher `write_file\|replace`, `notify --json` |
+| `antigravity` | `~/.gemini/config/hooks.json` | a named group `mlisb` with `PostToolUse`, matcher on the write and edit tools, `notify --json` |
+
+`mlisb hook uninstall [AGENT...]` removes it, by default from every agent's file that exists. `--settings PATH` points one agent (Claude Code if none is named) at another file. Other settings are kept, a copy of the old file is saved as `<file>.mlisb-backup`, and a file that is not valid JSON is refused and left alone.
 
 Line requests use a private `mlisb://line?file=<path>&line=<n>` URL. The script opens the file first, which gives the app access to it, then sends this URL to the window showing the file.
 

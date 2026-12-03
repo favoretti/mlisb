@@ -91,8 +91,8 @@ private struct SetupSettings: View {
                     NSPasteboard.general.setString("mlisb hook install", forType: .string)
                 }
             } label: {
-                Text("Claude Code")
-                Text("Run “mlisb hook install” in Terminal, and every Markdown file the agent writes opens here.")
+                Text("Coding agents")
+                Text("Run “mlisb hook install” in Terminal, and every Markdown file Claude Code, Copilot CLI, Codex, Gemini CLI or Antigravity writes opens here.")
             }
         }
     }

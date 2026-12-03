@@ -80,8 +80,9 @@ mark each one reviewed with ⌥⌘R, or all of them with ⇧⌥⌘R.
   version or load the new one.
 - **Local history.** mlisb keeps earlier versions of each file for 30 days. Compare with any of
   them, with the changed words highlighted, or restore one (⌃⌘H).
-- **Follows the agent.** `mlisb hook install` connects it to Claude Code: every Markdown file the
-  agent writes opens in mlisb, without taking focus from your terminal.
+- **Follows the agent.** `mlisb hook install` connects it to Claude Code, GitHub Copilot CLI, Codex,
+  Gemini CLI and Antigravity: every Markdown file the agent writes opens in mlisb, without taking
+  focus from your terminal.
 
 ## Jump anywhere
 
@@ -100,13 +101,23 @@ mlisb .                  # open the current folder
 mlisb docs/plan.md:42    # open a file at line 42
 mlisb notes.md           # creates the file if it does not exist
 pbpaste | mlisb -        # read piped text
-mlisb hook install       # open every Markdown file Claude Code writes
+mlisb hook install       # open every Markdown file your coding agents write
 ```
 
 The Homebrew cask installs the `mlisb` command. Otherwise choose **mlisb → Install Command Line
 Tool…** and run the one line it shows; Settings → Setup shows whether the command is installed.
-`mlisb hook install` adds one hook to
-`~/.claude/settings.json` and keeps a backup of the old file; `mlisb hook uninstall` removes it.
+`mlisb hook install` sets up every coding agent it finds on your Mac, or only the ones you name:
+
+| Agent | Name | Where the hook goes |
+| --- | --- | --- |
+| Claude Code | `claude` | `~/.claude/settings.json` |
+| GitHub Copilot CLI | `copilot` | `~/.copilot/hooks/mlisb.json` |
+| Codex | `codex` | `~/.codex/hooks.json`; approve it once with `/hooks` in Codex |
+| Gemini CLI | `gemini` | `~/.gemini/settings.json` |
+| Antigravity | `antigravity` | `~/.gemini/config/hooks.json` |
+
+It adds one hook, keeps everything else in the file and saves the old file next to it as
+`*.mlisb-backup`. `mlisb hook uninstall` removes it again.
 
 ## Also in the box
 
@@ -149,7 +160,7 @@ Tool…** and run the one line it shows; Settings → Setup shows whether the co
 | Reading | Show line numbers | Numbers each line of the file in the left margin, as View → Line Numbers (⌥⌘L) does. Off by default. |
 | Setup | Default app for Markdown files | Make Default opens every Markdown file with mlisb. |
 | Setup | Command line tool | Shows where `mlisb` is installed, or how to install it. |
-| Setup | Claude Code | Copies the `mlisb hook install` command. |
+| Setup | Coding agents | Copies the `mlisb hook install` command. |
 | Updates | Automatic checks and installs | Check for updates by itself, and optionally install them; Check Now looks immediately. |
 
 ## Keyboard shortcuts

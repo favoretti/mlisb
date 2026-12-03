@@ -6,6 +6,13 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `mlisb hook install` works with GitHub Copilot CLI, Codex, Gemini CLI and Antigravity as well as
+  Claude Code. With no names it sets up every agent it finds on your Mac; `mlisb hook install codex`
+  sets up just one. Codex asks you to approve the hook once, with `/hooks`.
+- `mlisb notify` opens every Markdown file one edit touched, such as all the files in a Codex patch.
+
 ## [0.1.16] - 2026-11-27
 
 ### Changed

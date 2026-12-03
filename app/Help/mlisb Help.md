@@ -64,7 +64,7 @@ Under **Setup**:
 
 - **Default app for Markdown files.** Make Default opens every Markdown file with mlisb.
 - **Command line tool.** Shows where the `mlisb` command is installed, or how to install it.
-- **Claude Code.** Run `mlisb hook install` in Terminal, and every Markdown file the agent writes opens in mlisb without taking focus. `mlisb hook uninstall` removes it.
+- **Coding agents.** Run `mlisb hook install` in Terminal, and every Markdown file your coding agent writes opens in mlisb without taking focus. It works with Claude Code, GitHub Copilot CLI, Codex, Gemini CLI and Antigravity, and sets up each one it finds on your Mac. Codex asks you to approve the hook once, with `/hooks`. `mlisb hook uninstall` removes it.
 
 ## From the terminal
 
