@@ -6,6 +6,11 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A file that starts with a UTF-8 byte-order mark keeps it when saved. Before, the first save after
+  an edit dropped it, and `git diff` showed a change on the first line that nobody made.
+
 ## [0.1.17] - 2026-12-03
 
 ### Added

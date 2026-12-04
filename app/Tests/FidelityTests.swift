@@ -40,7 +40,8 @@ import XCTest
                 window.contentView = NSHostingView(rootView: editor)
                 window.orderFront(nil)
                 try await Task.sleep(for: .milliseconds(150))
-                XCTAssertEqual(box.text, sample, "raw=\(raw)")
+                // Bytes, not `String ==`, which treats differently normalised text as equal.
+                XCTAssertEqual(Data(box.text.utf8), Data(sample.utf8), "raw=\(raw)")
                 window.close()
             }
         }
@@ -86,6 +87,32 @@ import XCTest
         document.save()
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "agent\n")
         XCTAssertEqual(document.conflictingDiskText, "agent\n")
+    }
+
+    func testByteOrderMarkAndNormalisationSurviveASave() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let body = "# Title\n\ncafe\u{301} caf\u{E9}\r\n"
+        try (bom + Data(body.utf8)).write(to: url)
+
+        let document = Document(url: url)
+        XCTAssertEqual(Data(document.text.utf8), Data(body.utf8))
+        document.text += "!"
+        document.save()
+        XCTAssertEqual(try Data(contentsOf: url), bom + Data((body + "!").utf8))
+
+        // An external change that only drops the mark is taken, not saved over.
+        try Data((body + "!").utf8).write(to: url)
+        try await Task.sleep(for: .milliseconds(300))
+        document.text += "?"
+        document.save()
+        XCTAssertEqual(try Data(contentsOf: url), Data((body + "!?").utf8))
+
+        // A second mark is text, kept as it is.
+        try (bom + bom + Data("x\n".utf8)).write(to: url)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(document.text, "\u{FEFF}x\n")
     }
 
     func testInvalidUTF8IsReadOnlyAndNeverSaved() throws {

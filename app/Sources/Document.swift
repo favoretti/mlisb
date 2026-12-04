@@ -23,11 +23,12 @@ import Observation
     var showingHistory = false
     let history: HistoryStore
     /// Set when the file changed on disk while there were unsaved edits.
-    private(set) var conflictingDiskText: String?
+    var conflictingDiskText: String? { conflictingDisk?.text }
+    private var conflictingDisk: FileContents?
     private(set) var error: String?
 
     /// What we last read from or wrote to disk.
-    private var diskText: String
+    private var disk = FileContents(text: "", bom: false)
     private var saveTask: Task<Void, Never>?
     private var watcher: FileWatcher?
     private var loadingFromDisk = false
@@ -44,7 +45,6 @@ import Observation
         self.url = url
         self.history = history
         text = ""
-        diskText = ""
         reload()
     }
 
@@ -56,10 +56,11 @@ import Observation
 
     func reload() {
         do {
-            let loaded = try Self.read(url)
+            let file = try Self.read(url)
+            let loaded = file.text
             error = nil
             needsAccess = false
-            diskText = loaded
+            disk = file
             setFromDisk(loaded)
             if !isBundled { try? history.record(loaded, for: url, origin: .opened) }
             var baseline = isBundled ? loaded : history.reviewedBaseline(for: url)
@@ -75,13 +76,20 @@ import Observation
         }
     }
 
-    private static func read(_ url: URL) throws -> String {
-        // Strict decoding: a lossy one would corrupt the file on the next save.
-        guard let text = String(data: try Data(contentsOf: url), encoding: .utf8) else {
+    private static let byteOrderMark = Data([0xEF, 0xBB, 0xBF])
+
+    private static func read(_ url: URL) throws -> FileContents {
+        let data = try Data(contentsOf: url)
+        let bom = data.starts(with: byteOrderMark)
+        let body = bom ? data.dropFirst(byteOrderMark.count) : data[...]
+        // Not `String(data:encoding:)`, which drops a byte-order mark. Strict: a lossy
+        // decode would corrupt the file on the next save.
+        let text = String(decoding: body, as: UTF8.self)
+        guard Data(text.utf8) == body else {
             throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [
                 NSLocalizedDescriptionKey: "This file isn’t UTF-8 text, so it’s shown empty and can’t be edited."])
         }
-        return text
+        return FileContents(text: text, bom: bom)
     }
 
     private func scheduleSave() {
@@ -94,14 +102,14 @@ import Observation
 
     func save() {
         saveTask?.cancel()
-        guard !isReadOnly, conflictingDiskText == nil, text != diskText else { return }
+        guard !isReadOnly, conflictingDisk == nil, text != disk.text else { return }
         // The watcher can lag behind a write; never save over a change we haven't seen.
-        if let onDisk = try? Self.read(url), onDisk != diskText { return diskChanged() }
+        if let onDisk = try? Self.read(url), onDisk != disk { return diskChanged() }
         do {
             // Written in place (not atomically) to keep the inode, permissions and
             // symlinks, and because a single-file sandbox grant can't create a sibling.
-            try Data(text.utf8).write(to: url)
-            diskText = text
+            try ((disk.bom ? Self.byteOrderMark : Data()) + Data(text.utf8)).write(to: url)
+            disk.text = text
             try? history.record(text, for: url, origin: .saved)
         } catch {
             self.error = error.localizedDescription
@@ -109,22 +117,22 @@ import Observation
     }
 
     private func diskChanged() {
-        guard let onDisk = try? Self.read(url), onDisk != diskText else { return }
-        if text == diskText {
-            diskText = onDisk
-            externalChange(onDisk)
-        } else if onDisk != text {
-            conflictingDiskText = onDisk
+        guard let onDisk = try? Self.read(url), onDisk != disk else { return }
+        if text == disk.text {
+            disk = onDisk
+            if onDisk.text != text { externalChange(onDisk.text) }
+        } else if onDisk.text != text {
+            conflictingDisk = onDisk
         } else {
-            diskText = onDisk
+            disk = onDisk
         }
     }
 
     func resolveConflict(keepMine: Bool) {
-        guard let onDisk = conflictingDiskText else { return }
-        conflictingDiskText = nil
-        diskText = onDisk
-        if keepMine { save() } else { externalChange(onDisk) }
+        guard let onDisk = conflictingDisk else { return }
+        conflictingDisk = nil
+        disk = onDisk
+        if keepMine { save() } else { externalChange(onDisk.text) }
     }
 
     private func setFromDisk(_ new: String) {
@@ -177,5 +185,18 @@ import Observation
         if s > 0, UTF16.isTrailSurrogate(a[a.count - s]) { s -= 1 }
         return (NSRange(location: p, length: a.count - p - s),
                 String(decoding: b[p..<b.count - s], as: UTF16.self))
+    }
+}
+
+/// A file as read from disk.
+struct FileContents: Equatable {
+    var text: String
+    /// A UTF-8 byte-order mark: kept out of `text`, where it would stop a first-line heading
+    /// from parsing, and written back on save.
+    var bom: Bool
+
+    /// Byte for byte: `String ==` treats differently normalised text as equal.
+    static func == (a: FileContents, b: FileContents) -> Bool {
+        a.bom == b.bom && a.text.utf8.elementsEqual(b.text.utf8)
     }
 }
