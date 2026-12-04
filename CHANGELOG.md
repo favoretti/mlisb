@@ -6,6 +6,8 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-04
+
 ### Fixed
 
 - A file that starts with a UTF-8 byte-order mark keeps it when saved. Before, the first save after
