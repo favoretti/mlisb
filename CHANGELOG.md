@@ -6,6 +6,8 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-06
+
 ### Fixed
 
 - Mark Reviewed acts on the change the cursor is in. Clicking into a change selects it in the review
@@ -232,7 +234,9 @@ First release.
 - Settings for text size and line width.
 - Automatic updates, a Homebrew cask, and third-party license notices in the About window.
 
-[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.17...HEAD
+[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.19...HEAD
+[0.1.19]: https://github.com/favoretti/mlisb/releases/tag/v0.1.19
+[0.1.18]: https://github.com/favoretti/mlisb/releases/tag/v0.1.18
 [0.1.17]: https://github.com/favoretti/mlisb/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/favoretti/mlisb/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/favoretti/mlisb/compare/v0.1.14...v0.1.15
