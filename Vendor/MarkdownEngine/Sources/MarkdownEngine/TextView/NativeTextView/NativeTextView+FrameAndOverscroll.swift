@@ -25,10 +25,11 @@ extension NativeTextView {
         let lineHeight = layoutBridgeDefaultLineHeight(for: self.baseFont, using: layoutBridge)
         // File switch/resize forces full layout until height settles; typing stays O(edit).
         if debugTag == "?" { pendingFullLayoutMeasure = true }
-        let forcedFullLayout = pendingFullLayoutMeasure
+        // mlisb: during an animated resize the full measure waits for the width to settle.
+        let forcedFullLayout = pendingFullLayoutMeasure && !isSettlingWidth
         let measured = measuredBaseContentHeight(
             minimumHeight: lineHeight,
-            forceFullLayout: pendingFullLayoutMeasure
+            forceFullLayout: forcedFullLayout
         )
         let visibleHeight = scrollView.contentView.bounds.height
         let resolvedOverscroll = resolvedOverscroll(
@@ -40,7 +41,7 @@ extension NativeTextView {
         let baseHeightChanged = abs(measured - baseContentHeight) > 0.5
         let overscrollChanged = abs(resolvedOverscroll - activeBottomOverscroll) > 0.5
         // Height settled → stop forcing full layout (until the next switch/resize).
-        if !(baseHeightChanged || overscrollChanged) { pendingFullLayoutMeasure = false }
+        if forcedFullLayout && !(baseHeightChanged || overscrollChanged) { pendingFullLayoutMeasure = false }
         // A persistent fullLayout=1 with hChanged/osChanged flipping every
         // keystroke = the bistable-height loop: every keystroke then pays a
         // FULL document ensureLayout inside the overscroll span.
@@ -266,6 +267,8 @@ extension NativeTextView {
         let widthChanged = newSize.width != frame.size.width
         if widthChanged {
             pendingFullLayoutMeasure = true   // re-wrap → re-measure height against a full layout
+            // mlisb: before the re-wrap, which measures the height from inside this call.
+            if (scrollView as? ClampedScrollView)?.isLiveResizeActive != true { noteProgrammaticWidthChange() }
             isApplyingManagedFrameSize = true
             super.setFrameSize(NSSize(width: newSize.width, height: frame.size.height))
             isApplyingManagedFrameSize = false
@@ -302,7 +305,10 @@ extension NativeTextView {
     /// Width writes in the same turn collapse into one restyle that reads the
     /// latest container width.
     /// mlisb: the margin beside the text column changed while the column kept its width.
-    func wideTableOverflowDidChange() { scheduleTableWidthChangeUpdate() }
+    func wideTableOverflowDidChange() {
+        noteProgrammaticWidthChange()
+        scheduleTableWidthChangeUpdate()
+    }
 
     private func scheduleTableWidthChangeUpdate() {
         guard !pendingTableWidthChangeUpdate else { return }
@@ -315,6 +321,35 @@ extension NativeTextView {
         }
     }
 
+    /// mlisb: an animated width change (a sidebar opening) comes once per frame, and measuring the
+    /// height lays out the whole document. From the second turn of such a run, measures skip the
+    /// full layout until no width change has come for `widthChangeSettleDelay`.
+    func noteProgrammaticWidthChange() {
+        guard !widthChangeNotedThisTurn else { return }
+        widthChangeNotedThisTurn = true
+        RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self] in
+            MainActor.assumeIsolated { self?.widthChangeNotedThisTurn = false }
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        defer { lastProgrammaticWidthChange = now }
+        guard now - lastProgrammaticWidthChange < Self.widthChangeSettleDelay else { return }
+        isSettlingWidth = true
+        widthSettleTimer?.invalidate()
+        let timer = Timer(timeInterval: Self.widthChangeSettleDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isSettlingWidth = false
+                if self.pendingFullLayoutMeasure, let scrollView = self.enclosingScrollView {
+                    self.recalcOverscroll(for: scrollView, debugTag: "widthSettled")
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        widthSettleTimer = timer
+    }
+
+    static let widthChangeSettleDelay: TimeInterval = 0.12
+
     private var defersTableWidthChangeUpdate: Bool {
         !configuration.rendersTablesDuringLiveResize
             && (enclosingScrollView as? ClampedScrollView)?.isLiveResizeActive == true
@@ -326,6 +361,8 @@ extension NativeTextView {
         guard pendingTableWidthChangeUpdate, !defersTableWidthChangeUpdate else { return }
         pendingTableWidthChangeUpdate = false
         performTableWidthChangeUpdate()
+        // mlisb: the next width change is part of the same run if it comes soon after this ends.
+        lastProgrammaticWidthChange = ProcessInfo.processInfo.systemUptime
     }
 
     private func performTableWidthChangeUpdate() {

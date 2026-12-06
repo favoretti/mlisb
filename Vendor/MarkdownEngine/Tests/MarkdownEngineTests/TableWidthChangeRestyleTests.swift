@@ -1010,4 +1010,25 @@ struct TableWidthChangeRestyleTests {
         let overlay = try #require(Harness.visibleWideTable(in: harness.textView))
         #expect(abs(overlay.frame.width - 500) <= 1)
     }
+
+    @Test("An animated resize measures the full height once the width settles")
+    func animatedResizeSettles() throws {
+        let harness = try Harness(source: Self.manyTables)
+        defer { harness.close() }
+        Harness.drain(mode: .default, duration: TimeInterval(NativeTextView.widthChangeSettleDelay * 2))
+        for width in stride(from: 880.0, through: 580, by: -20) {
+            try harness.resizeDocumentContainer(to: width)
+            Harness.drain(mode: .default, duration: 0.016)
+        }
+        #expect(harness.textView.isSettlingWidth)
+        Harness.drain(mode: .default, duration: TimeInterval(NativeTextView.widthChangeSettleDelay * 2))
+        #expect(!harness.textView.isSettlingWidth)
+        #expect(!harness.textView.pendingFullLayoutMeasure)
+        for (_, table) in Harness.renderedTables(in: harness.textView) {
+            #expect(abs(table.bounds.width - 579) <= 1)
+        }
+        let settled = harness.textView.baseContentHeight
+        let full = harness.textView.measuredBaseContentHeight(minimumHeight: 0, forceFullLayout: true)
+        #expect(abs(settled - full) <= 1)
+    }
 }

@@ -11,6 +11,8 @@ What changed in each released version of mlisb, newest first. The format follows
 - Mark Reviewed acts on the change the cursor is in. Clicking into a change selects it in the review
   bar, and clicking into unchanged text clears the selection. Before, the bar kept the change you
   last stepped to, so Mark Reviewed could mark a different change from the one you clicked.
+- Opening and closing the table of contents is smooth again in long documents with tables. Each
+  frame of the panel's animation laid out the whole document again.
 
 ## [0.1.18] - 2026-12-04
 

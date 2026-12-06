@@ -6,7 +6,8 @@ struct Heading: Identifiable, Equatable {
     let title: String
     /// UTF-16 range of the heading line in the document.
     let range: NSRange
-    var id: Int { range.location }
+    /// Its place among the headings: typing above a heading moves its range but keeps its row.
+    var id = 0
 }
 
 enum Outline {
@@ -27,7 +28,7 @@ enum Outline {
             let rest = trimmed.dropFirst(level)
             guard (1...6).contains(level), rest.first == " " || rest.isEmpty else { return }
             let title = rest.trimmingCharacters(in: CharacterSet(charactersIn: " #\t"))
-            if !title.isEmpty { result.append(Heading(level: level, title: title, range: range)) }
+            if !title.isEmpty { result.append(Heading(level: level, title: title, range: range, id: result.count)) }
         }
         return result
     }

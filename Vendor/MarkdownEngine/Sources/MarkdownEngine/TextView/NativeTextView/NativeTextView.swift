@@ -28,6 +28,13 @@ final class NativeTextView: NSTextView {
     var pendingWideTableOverlayUpdate = false
     /// Coalesces table restyles to the latest width once per run-loop turn.
     var pendingTableWidthChangeUpdate = false
+    /// mlisb: when the last programmatic width change came or its table update ended, to spot an
+    /// animated resize.
+    var lastProgrammaticWidthChange: TimeInterval = 0
+    var widthChangeNotedThisTurn = false
+    var widthSettleTimer: Timer?
+    /// mlisb: an animated resize is under way; full-layout height measures wait for it to end.
+    var isSettlingWidth = false
     var suppressAutoRevealOnce: Bool = false
     // Set by clickedOnLink during a mouseDown: did the delegate fire (so
     // mouseDown can re-dispatch a click AppKit dropped), and did it navigate
@@ -41,6 +48,8 @@ final class NativeTextView: NSTextView {
     /// mlisb: the width ordinary text keeps when the view reaches past the text column into the
     /// room on its right (`wideTableOverflow`), which code blocks use; nil when there is none.
     var pinnedTextWidth: CGFloat?
+    /// mlisb: the pinned width the paragraphs were last handed to layout with.
+    private var layoutPinnedTextWidth: CGFloat?
 
     /// mlisb: how far the view reaches past the right edge of the text column.
     var extraRoom: CGFloat { pinnedTextWidth == nil ? 0 : max(0, configuration.wideTableOverflow) }
@@ -62,6 +71,10 @@ final class NativeTextView: NSTextView {
         // The paragraphs are handed to layout again (see +LayoutParagraphs); their styling stands.
         DispatchQueue.main.async { [weak self] in
             guard let self, let storage = textStorage, storage.length > 0 else { return }
+            // The inset and the clip width arrive one after the other, so the width can change
+            // and change back within one turn.
+            guard pinnedTextWidth != layoutPinnedTextWidth else { return }
+            layoutPinnedTextWidth = pinnedTextWidth
             storage.beginEditing()
             storage.edited(.editedAttributes, range: NSRange(location: 0, length: storage.length), changeInLength: 0)
             storage.endEditing()
