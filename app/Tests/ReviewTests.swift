@@ -119,6 +119,32 @@ import XCTest
         XCTAssertEqual(open().review.changes.map(\.oldText), ["three\n"])
     }
 
+    func testMovingTheCaretSelectsTheChangeUnderIt() async throws {
+        try write("one\ntwo\nthree\n")
+        let d = open()
+        try await external(d, "ONE\ntwo\nTHREE\n")
+        let textView = NSTextView()
+        textView.string = d.text
+        let overlay = ReviewOverlay()
+        overlay.textView = textView
+        overlay.document = d
+        func caret(_ at: Int) async {
+            textView.setSelectedRange(NSRange(location: at, length: 0))
+            overlay.selectionDidChange()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        await caret(9)
+        XCTAssertEqual(d.currentChange?.oldText, "three\n")
+        await caret(1)
+        XCTAssertEqual(d.currentChange?.oldText, "one\n")
+        await caret(5)
+        XCTAssertNil(d.currentChange)
+        await caret(9)
+        d.markCurrentReviewed()
+        XCTAssertEqual(d.review.changes.map(\.oldText), ["one\n"])
+    }
+
     func testEditRangeDoesNotSplitSurrogatePairs() {
         let e = Document.edit("a😀b", "a😁b")
         XCTAssertEqual(e.range, NSRange(location: 1, length: 2))

@@ -68,6 +68,20 @@ public struct ChangeReview: Sendable {
         }
     }
 
+    /// The change a caret at `location` in `current` sits in: inside its text, at a removal's mark,
+    /// or just after its last character on the same line. Nil in unchanged text.
+    public func change(at location: Int, in current: String) -> TextChange? {
+        if let inside = changes.first(where: { $0.range.location <= location && location < NSMaxRange($0.range) }) {
+            return inside
+        }
+        let text = current as NSString
+        return changes.first { c in
+            guard location == NSMaxRange(c.range) else { return false }
+            guard c.range.length > 0, location <= text.length else { return c.range.length == 0 }
+            return ![10, 13].contains(text.character(at: location - 1))
+        }
+    }
+
     public func next(after location: Int) -> TextChange? {
         changes.first { $0.range.location > location } ?? changes.first
     }

@@ -6,6 +6,12 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Mark Reviewed acts on the change the cursor is in. Clicking into a change selects it in the review
+  bar, and clicking into unchanged text clears the selection. Before, the bar kept the change you
+  last stepped to, so Mark Reviewed could mark a different change from the one you clicked.
+
 ## [0.1.18] - 2026-12-04
 
 ### Fixed

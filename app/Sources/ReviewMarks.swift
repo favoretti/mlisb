@@ -11,7 +11,7 @@ private struct ReviewModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(ReviewHost(changes: document.review.changes))
+            .background(ReviewHost(document: document, changes: document.review.changes))
             .sheet(isPresented: $document.showingHistory) { HistoryView(document: document) }
     }
 }
@@ -121,7 +121,7 @@ struct ReviewBar: View {
                     Button("Mark Reviewed") { document.markCurrentReviewed() }
                         .fixedSize()
                         .disabled(current == nil)
-                        .help(current == nil ? "Step to a change first (⌥⌘↓)" : "Mark this change reviewed and go to the next (⌥⌘R)")
+                        .help(current == nil ? "Click in a change or step to one (⌥⌘↓)" : "Mark this change reviewed and go to the next (⌥⌘R)")
                     Button("Mark All Reviewed") { document.markReviewed() }
                         .fixedSize()
                         .help("Mark every change reviewed (⇧⌥⌘R)")
@@ -169,18 +169,30 @@ struct ReviewCommands: Commands {
 
 /// Finds the editor's text view and keeps a pass-through overlay on it.
 private struct ReviewHost: NSViewRepresentable {
+    let document: Document
     let changes: [TextChange]
 
     func makeNSView(context: Context) -> NSView { NSView() }
     func makeCoordinator() -> ReviewOverlay { ReviewOverlay() }
     func updateNSView(_ view: NSView, context: Context) {
         context.coordinator.changes = changes
+        context.coordinator.document = document
         context.coordinator.attach(from: view)
     }
 }
 
 final class ReviewOverlay: EditorOverlay {
     var changes: [TextChange] = [] { didSet { needsDisplay = true } }
+    weak var document: Document?
+
+    /// The change under the caret becomes the one the bar acts on.
+    override func selectionDidChange() {
+        // While typing, the document's text and changes catch up after the selection moves.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let textView = self.textView, let document = self.document else { return }
+            document.current = document.review.change(at: textView.selectedRange().location, in: document.text)
+        }
+    }
 
     /// Left edge of the change bars, just left of the text.
     static func barX(_ textOrigin: NSPoint) -> CGFloat { max(2, textOrigin.x - 8) }

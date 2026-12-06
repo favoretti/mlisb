@@ -39,8 +39,8 @@ When a file changes on disk while it is open, mlisb reloads it and marks what is
 
 While there are changes, a review bar runs across the top of the text. It shows how many there are, or, once you step to one, which change you are on and what the line said before ("Was: …", or "Removed: …" for a removal).
 
-- ⌥⌘↓ and ⌥⌘↑, or the arrows in the bar, step through the changes and scroll each one into view.
-- **Mark Reviewed** (⌥⌘R) marks the change you are on as reviewed and goes to the next one.
+- ⌥⌘↓ and ⌥⌘↑, or the arrows in the bar, step through the changes and scroll each one into view. Clicking into a change selects it too.
+- **Mark Reviewed** (⌥⌘R) marks the change you are on (the one the cursor is in) as reviewed and goes to the next one.
 - **Mark All Reviewed** (⇧⌥⌘R) marks every change reviewed.
 - **Version History** (⌃⌘H) compares with an earlier version, or restores one. The words that changed are highlighted within each line; drag the window's edge to make it bigger. Versions are kept for 30 days.
 

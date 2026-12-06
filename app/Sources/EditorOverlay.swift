@@ -13,6 +13,9 @@ class EditorOverlay: NSView {
     /// Called when the text changes, before the redraw.
     func textDidChange() {}
 
+    /// Called when the caret or selection moves.
+    func selectionDidChange() {}
+
     /// Adds the overlay to the editor's text view in `view`'s window, which appears a moment after the pane.
     func attach(from view: NSView, tries: Int = 0) {
         wanted = true
@@ -31,7 +34,10 @@ class EditorOverlay: NSView {
         autoresizingMask = [.width, .height]
         textView.addSubview(self)
         textDidChange()
-        observers = [NSText.didChangeNotification, NSView.frameDidChangeNotification].map { name in
+        let selection = NotificationCenter.default.addObserver(
+            forName: NSTextView.didChangeSelectionNotification, object: textView, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.selectionDidChange() } }
+        observers = [selection] + [NSText.didChangeNotification, NSView.frameDidChangeNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: textView, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }

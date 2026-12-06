@@ -213,4 +213,20 @@ struct ChangeReviewTests {
         #expect(r.previous(before: 2)?.range.location == 6)
         #expect(ChangeReview(baseline: "a", current: "a").next(after: 0) == nil)
     }
+
+    @Test func changeAtCaret() throws {
+        let current = "1\nX\n3\n5\n6 yz"
+        let r = ChangeReview(baseline: "1\n2\n3\n4\n5\n6", current: current)
+        let kinds = r.changes.map(\.kind)
+        #expect(kinds == [.modified, .removed, .modified])
+        let (x, removed, tail) = (r.changes[0], r.changes[1], r.changes[2])
+        #expect(r.change(at: 0, in: current) == nil)
+        #expect(r.change(at: 2, in: current) == x)
+        #expect(r.change(at: 3, in: current) == x)
+        // Start of the unchanged line after a line change.
+        #expect(r.change(at: 4, in: current) == nil)
+        #expect(r.change(at: removed.range.location, in: current) == removed)
+        // End of a change with no newline after it.
+        #expect(r.change(at: (current as NSString).length, in: current) == tail)
+    }
 }
