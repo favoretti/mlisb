@@ -99,6 +99,7 @@ extension NativeTextView {
 
         // Partial TextKit-2 layout under-measures and oscillates; force full layout only on switch/resize.
         if forceFullLayout {
+            fullLayoutPassCount += 1
             textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
         }
 

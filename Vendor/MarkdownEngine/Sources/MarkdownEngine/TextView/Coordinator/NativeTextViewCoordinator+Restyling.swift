@@ -195,6 +195,7 @@ extension NativeTextViewCoordinator {
             if invalidateLayout {
                 tlm.invalidateLayout(for: tlm.documentRange)
             }
+            (textView as? NativeTextView)?.fullLayoutPassCount += 1
             tlm.ensureLayout(for: tlm.documentRange)
         }
 

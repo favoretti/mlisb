@@ -24,6 +24,8 @@ final class NativeTextView: NSTextView {
     var isApplyingManagedFrameSize = false
     /// Set on switch/resize to force full-layout height measurement until the cascade settles.
     var pendingFullLayoutMeasure = false
+    /// mlisb: test seam. Whole-document layouts asked for by height measures and rebuilds.
+    var fullLayoutPassCount = 0
     /// Coalesces wide-table overlay updates to once per runloop (resize fires many per frame).
     var pendingWideTableOverlayUpdate = false
     /// Coalesces table restyles to the latest width once per run-loop turn.

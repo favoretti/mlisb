@@ -745,17 +745,12 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         }
 
         let font = NSFont(name: fontName, size: fontSize) ?? NSFont.systemFont(ofSize: fontSize)
-        textView.font = font
+        // mlisb: only a new font is assigned; assigning rewrites it over the whole storage and
+        // drops all layout, and the rebuild below writes every attribute anyway.
+        if fontChanged { textView.font = font }
         textView.baseFont = font
-        // Skip on switch: textView.string still holds the OUTGOING doc here, so the "?"
-        // tag would force a full ensureLayout of the doc about to be discarded (~274ms /
-        // 7714 frags @346k). recalcOverscroll#2 after the rebuild measures the new doc;
-        // scroll is parked at top so clampToInsets below stays in range. Non-switch
-        // updates (font change, typing) must keep the forced full layout.
-        if !isNodeSwitch {
-            textView.recalcOverscroll(for: nsView)
-        }
-        (nsView as? ClampedScrollView)?.clampToInsets()
+        // mlisb: no height measure here. The text view still holds the text the rebuild below
+        // replaces; the measure after the rebuild is the forced full one.
 
         // Sync coordinator's font fields BEFORE the rebuild so the helper
         // reads the current values from the View struct.
@@ -773,6 +768,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             restoring: context.coordinator.selectionToRestore(for: documentId, text: text) ?? keptSelection
         )
         textView.recalcOverscroll(for: nsView)
+        // mlisb: the rebuild laid the whole document out and the line above measured it, so the
+        // frame change that follows need not lay it out again. A width still settling keeps it.
+        if !textView.isSettlingWidth { textView.pendingFullLayoutMeasure = false }
         (nsView as? ClampedScrollView)?.clampToInsets()
         if externalReplace {  // mlisb: clampToInsets limits it to the new height
             nsView.contentView.scroll(to: NSPoint(x: nsView.contentView.bounds.origin.x, y: keptScrollY))
