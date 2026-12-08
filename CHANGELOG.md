@@ -6,6 +6,8 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-08
+
 ### Changed
 
 - Review marks tell new text from reworded text. When an agent rewrites a section, added lines and
@@ -298,7 +300,8 @@ First release.
 - Settings for text size and line width.
 - Automatic updates, a Homebrew cask, and third-party license notices in the About window.
 
-[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.20...HEAD
+[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.21...HEAD
+[0.1.21]: https://github.com/favoretti/mlisb/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/favoretti/mlisb/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/favoretti/mlisb/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/favoretti/mlisb/compare/v0.1.17...v0.1.18
