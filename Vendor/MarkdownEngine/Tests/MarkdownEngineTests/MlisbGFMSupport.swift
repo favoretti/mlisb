@@ -86,8 +86,9 @@ enum GFM {
     }
 
     /// Random edits over `templates`; after each, descriptor-driven and scan-driven incremental parses
-    /// must equal a from-scratch parse (blocks and tokens).
-    static func fuzz(templates: [String], snippets: [String], seed: UInt64, steps: Int = 300) {
+    /// must equal a from-scratch parse (blocks and tokens). With `lineEdits` the edits sit where a line's
+    /// structure is decided — its start, its end, or within it — and mostly stay inside the line.
+    static func fuzz(templates: [String], snippets: [String], seed: UInt64, steps: Int = 300, lineEdits: Bool = false) {
         for useDescriptor in [true, false] {
             var rng = Rng(state: seed)
             let state = DocumentParseState()
@@ -95,8 +96,19 @@ enum GFM {
             _ = state.tokens(for: text, edit: nil)
             for step in 0..<steps {
                 let ns = NSMutableString(string: text)
-                let loc = rng.int(ns.length + 1)
-                let removeLen = min(rng.int(6), ns.length - loc)
+                var loc = rng.int(ns.length + 1)
+                var removeLen = min(rng.int(6), ns.length - loc)
+                if lineEdits {
+                    let line = ns.lineRange(for: NSRange(location: loc, length: 0))
+                    var end = NSMaxRange(line)
+                    while end > line.location, [0x0A, 0x0D].contains(ns.character(at: end - 1)) { end -= 1 }
+                    switch rng.int(4) {
+                    case 0: loc = line.location
+                    case 1: loc = end
+                    default: loc = line.location + rng.int(end - line.location + 1)
+                    }
+                    removeLen = rng.int(3) == 0 ? min(1 + rng.int(3), rng.int(8) == 0 ? ns.length - loc : end - loc) : 0
+                }
                 let insert = rng.int(4) == 0 ? "" : rng.pick(snippets)
                 ns.replaceCharacters(in: NSRange(location: loc, length: removeLen), with: insert)
                 text = ns as String

@@ -134,24 +134,15 @@ enum BlockParser {
     /// Line-expanded, not just ±3 around the edit: block delimiters are
     /// line-classified with a TRIMMED prefix (`isBlockLatexOpen`), so editing
     /// the leading whitespace of an indented `$$` opener flips the pairing
-    /// from arbitrarily far away from the literal `$$`. The boundary walk is
-    /// capped; hitting the cap reports a delimiter (conservative full parse).
+    /// from arbitrarily far away from the literal `$$`.
+    /// mlisb: the walk covers the whole line however long (a joined paragraph is one line, and its
+    /// stand-in for a line break is not a line end to the parser either): scanning it costs far less
+    /// than the full parse a cap would force on every keystroke.
     static func hasBlockDelimiter(_ buf: [unichar], _ lo: Int, _ hi: Int, fences: [[unichar]] = []) -> Bool {
-        let cap = 4096
         var start = max(0, lo - 3)
-        var steps = 0
-        while start > 0, buf[start - 1] != 0x0A, buf[start - 1] != 0x0D {
-            start -= 1
-            steps += 1
-            if steps > cap { return true }
-        }
+        while start > 0, buf[start - 1] != 0x0A, buf[start - 1] != 0x0D { start -= 1 }
         var end = min(buf.count, hi + 3)
-        steps = 0
-        while end < buf.count, buf[end] != 0x0A, buf[end] != 0x0D {
-            end += 1
-            steps += 1
-            if steps > cap { return true }
-        }
+        while end < buf.count, buf[end] != 0x0A, buf[end] != 0x0D { end += 1 }
         // mlisb: a `===` / `---` line (setext underline, front-matter fence) re-shapes blocks beyond its own line.
         var ls = start
         while ls < end {
