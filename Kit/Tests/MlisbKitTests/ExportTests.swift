@@ -92,6 +92,15 @@ struct ExportTests {
         #expect(doc.string?.contains("Paragraph 150") == true)
     }
 
+    @Test func jpegScaleBoundaries() throws {
+        #expect(try Page.jpegScale(forHeight: 600) == 2)
+        #expect(try Page.jpegScale(forHeight: 32_500) == 2)
+        #expect(try Page.jpegScale(forHeight: 32_501) == 1)
+        #expect(try Page.jpegScale(forHeight: 65_000) == 1)
+        #expect(throws: RenderError.self) { try Page.jpegScale(forHeight: 65_001) }
+        #expect(throws: RenderError.self) { try Page.jpegScale(forHeight: 400_000) }
+    }
+
     @Test func jpegDecodes() async throws {
         let data = try await Exporter.data(.jpeg, markdown: md, title: "T", baseURL: nil)
         let rep = try #require(NSBitmapImageRep(data: data))

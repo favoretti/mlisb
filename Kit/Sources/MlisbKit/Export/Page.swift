@@ -51,15 +51,30 @@ import WebKit
         return try Data(contentsOf: url)
     }
 
+    static let jpegWidth = 800
+    static let jpegMaxPixelHeight = 65_000   // JPEG's limit is 65,535
+    static let jpegMaxPixels = 150_000_000
+
+    /// The render scale for a page of this CSS height: 2 if it fits, else 1.
+    static func jpegScale(forHeight height: Double) throws -> Int {
+        for scale in [2, 1] {
+            let pixelHeight = height * Double(scale)
+            if pixelHeight <= Double(jpegMaxPixelHeight),
+               pixelHeight * Double(jpegWidth * scale) <= Double(jpegMaxPixels) { return scale }
+        }
+        throw RenderError(message: "This document is too long for a single JPEG. Export it as PDF instead.")
+    }
+
     static func jpeg(_ html: String) async throws -> Data {
-        let page = try await Page(html: html, width: 800)
+        let page = try await Page(html: html, width: CGFloat(jpegWidth))
         let height = (try await page.web.evaluateJavaScript("document.documentElement.scrollHeight") as? Double) ?? 600
+        let scale = try jpegScale(forHeight: height)
         page.web.frame.size.height = height
         let config = WKSnapshotConfiguration()
-        config.rect = CGRect(x: 0, y: 0, width: 800, height: height)
+        config.rect = CGRect(x: 0, y: 0, width: Double(jpegWidth), height: height)
         let image = try await page.web.takeSnapshot(configuration: config)
-        // The snapshot's pixel size follows the screen's scale; redraw at a fixed 2x on white.
-        let w = 1600, h = Int(height * 2)
+        // The snapshot's pixel size follows the screen's scale; redraw at a fixed scale on white.
+        let w = jpegWidth * scale, h = Int(height * Double(scale))
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
