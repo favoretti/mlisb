@@ -69,6 +69,18 @@ extension TextChange.Kind {
     }
 }
 
+private extension String {
+    /// The leading Characters that fit in `units` UTF-16 units, whole Characters only.
+    func prefix(bound units: Int) -> Substring {
+        var count = 0, end = startIndex
+        while end < endIndex, count < units {
+            count += self[end].utf16.count
+            end = index(after: end)
+        }
+        return self[..<end]
+    }
+}
+
 /// What the bar says: where the reader is among the changes, or how many there are, and what the
 /// selected change replaced.
 struct ReviewBarText: Equatable {
@@ -83,7 +95,8 @@ struct ReviewBarText: Equatable {
             return
         }
         position = "Change \(i + 1) of \(changes.count) · \(current.kind.word)"
-        let old = current.oldText.split(whereSeparator: \.isNewline).joined(separator: " ")
+        // Only the start of a long old text can show.
+        let old = current.oldText.prefix(bound: 1000).split(whereSeparator: \.isNewline).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
         switch current.kind {
         case .added: detail = nil

@@ -106,6 +106,15 @@ import XCTest
         XCTAssertEqual(ReviewBarText(changes: removal, current: removal[0]).detail, "Removed: “old line”")
     }
 
+    func testBarDetailOfAHugeOldTextIsTheSameAsForTheWholeText() {
+        let old = "alpha beta\ngamma 😀 delta\n" + String(repeating: "x", count: 500) + "\n" + String(repeating: "line of old text\n", count: 60_000)
+        XCTAssertGreaterThan(old.utf8.count, 1_000_000)
+        let change = TextDiff.changes(from: old, to: "").first!
+        XCTAssertEqual(change.oldText, old)
+        let whole = old.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        XCTAssertEqual(ReviewBarText(changes: [change], current: change).detail, "Removed: “\(whole.prefix(300))”")
+    }
+
     func testMarkingTheCurrentChangeKeepsTheOthersAcrossReopening() async throws {
         try write("one\ntwo\nthree\n")
         let d = open()
