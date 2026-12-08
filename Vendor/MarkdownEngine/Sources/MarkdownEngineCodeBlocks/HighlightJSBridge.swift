@@ -47,6 +47,8 @@ public final class HighlightJSBridge: SyntaxHighlighter, @unchecked Sendable {
     private let lightBackground: NSColor
     private let darkBackground: NSColor
     private let preferredFontNames: [String]
+    // mlisb: removed in deinit.
+    private var appearanceObserver: NSObjectProtocol?
 
     // A JSContext must not run two scripts at once.
     private let lock = NSLock()
@@ -83,7 +85,7 @@ public final class HighlightJSBridge: SyntaxHighlighter, @unchecked Sendable {
         highlightCache.totalCostLimit = 2_000_000
 
         if autoSwitchAppearance {
-            DistributedNotificationCenter.default.addObserver(
+            appearanceObserver = DistributedNotificationCenter.default.addObserver(
                 forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
                 object: nil,
                 queue: .main
@@ -95,6 +97,10 @@ public final class HighlightJSBridge: SyntaxHighlighter, @unchecked Sendable {
                 )
             }
         }
+    }
+
+    deinit {
+        if let appearanceObserver { DistributedNotificationCenter.default.removeObserver(appearanceObserver) }
     }
 
     /// Drops the internal highlight cache.

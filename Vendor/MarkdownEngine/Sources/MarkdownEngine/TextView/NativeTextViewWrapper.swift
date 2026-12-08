@@ -408,7 +408,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         }
         scrollView.contentView.postsBoundsChangedNotifications = true
         var lastObservedViewportWidth = scrollView.contentView.bounds.width
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: nil) { _ in
+        // mlisb: tokens kept and blocks weak, or the editor is retained for the life of the process.
+        let frameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: nil) { [weak scrollView, weak textView, weak coordinator = context.coordinator] _ in
+            guard let scrollView, let textView, let coordinator else { return }
             // Refresh code-block overlays only on real viewport width changes, not on TextKit height-only echoes during typing.
             let newWidth = scrollView.contentView.bounds.width
             if abs(newWidth - lastObservedViewportWidth) > 0.5 {
@@ -420,8 +422,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 if textView.configuration.readingWidth != nil {
                     textView.centerReadingColumn(forClipWidth: newWidth)
                 }
-                context.coordinator.didEnsureLayoutForCurrentDocument = false
-                context.coordinator.updateCodeBlockSelection(textView: textView)
+                coordinator.didEnsureLayoutForCurrentDocument = false
+                coordinator.updateCodeBlockSelection(textView: textView)
             }
             // Only react with overscroll recalc when the viewport itself resizes
             // (window resize). Without this guard, TextKit-induced frame changes echo
@@ -446,15 +448,17 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             textView.recalcOverscroll(for: scrollView)
             scrollView.clampToInsets()
         }
-        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil) { _ in
+        let boundsObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil) { [weak scrollView, weak textView, weak coordinator = context.coordinator] _ in
+            guard let scrollView, let textView, let coordinator else { return }
             textView.ensureVisibleLayout()
-            if context.coordinator.isWritingToolsActive {
-                context.coordinator.fixWritingToolsChildWindowIfNeeded(textView: textView)
+            if coordinator.isWritingToolsActive {
+                coordinator.fixWritingToolsChildWindowIfNeeded(textView: textView)
             }
             scrollView.clampToInsets()
-            context.coordinator.refreshActiveLinkCaretRect()
-            context.coordinator.updateCodeBlockSelection(textView: textView)
+            coordinator.refreshActiveLinkCaretRect()
+            coordinator.updateCodeBlockSelection(textView: textView)
         }
+        context.coordinator.viewObservers = [frameObserver, boundsObserver]
         reconcileHeader(textView: textView, context: context)
         return scrollView
     }
@@ -896,6 +900,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             coordinator.onPersistScrollOffset?(documentId, nsView.contentView.bounds.origin.y)
         }
         park(nsView, coordinator: coordinator)
+        // mlisb: a parked editor keeps its observers for reuse; any other is done.
+        if let key = coordinator.parkingKey, EditorParking.parked[key]?.coordinator === coordinator { return }
+        coordinator.removeViewObservers()
     }
 
     /// Keeps a removed editor for the next one with its `parkingKey`.

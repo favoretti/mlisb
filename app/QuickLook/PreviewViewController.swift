@@ -45,11 +45,11 @@ struct PreviewView: View {
         return editor
     }
 
-    static var configuration: MarkdownEditorConfiguration {
+    static let configuration: MarkdownEditorConfiguration = {
         var config = MarkdownEditorConfiguration.default
         config.services.syntaxHighlighter = HighlightJSBridge()
         // The preview fills the Quick Look window, so widening it widens the text, tables and code.
         config.textInsets = TextInsets(horizontal: 28, vertical: 12)
         return config
-    }
+    }()
 }

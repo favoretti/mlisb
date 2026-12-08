@@ -179,6 +179,8 @@ private struct ReviewHost: NSViewRepresentable {
         context.coordinator.document = document
         context.coordinator.attach(from: view)
     }
+
+    static func dismantleNSView(_ view: NSView, coordinator: ReviewOverlay) { coordinator.detach() }
 }
 
 final class ReviewOverlay: EditorOverlay {
