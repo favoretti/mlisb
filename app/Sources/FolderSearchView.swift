@@ -6,6 +6,7 @@ import SwiftUI
     var query = "" { didSet { schedule() } }
     var options = SearchOptions() { didSet { schedule() } }
     private(set) var results: [FileMatches] = []
+    private(set) var truncated = false
     private(set) var error: String?
     private(set) var searching = false
     private var task: Task<Void, Never>?
@@ -15,17 +16,18 @@ import SwiftUI
     /// Runs the search 250 ms after the last change; a newer one cancels the older.
     private func schedule() {
         task?.cancel()
-        guard !query.isEmpty else { results = []; error = nil; searching = false; return }
+        guard !query.isEmpty else { results = []; truncated = false; error = nil; searching = false; return }
         searching = true
         let (query, options, root) = (query, options, root)
         task = Task {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            let found: [FileMatches]
+            var found = SearchReport(results: [], truncated: false)
             var message: String?
-            do { found = try await FolderSearch.search(query, in: root, options: options) } catch { found = []; message = error.localizedDescription }
+            do { found = try await FolderSearch.report(query, in: root, options: options) } catch { message = error.localizedDescription }
             guard !Task.isCancelled else { return }
-            results = found
+            results = found.results
+            truncated = found.truncated
             error = message
             searching = false
         }
@@ -103,6 +105,10 @@ struct SearchResultsView: View {
                             if folder != search.root.lastPathComponent { Text(folder).font(.caption).foregroundStyle(.secondary) }
                         }
                     }
+                }
+                if search.truncated {
+                    Text("Searched the first \(FolderSearch.fileLimit.formatted()) files.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

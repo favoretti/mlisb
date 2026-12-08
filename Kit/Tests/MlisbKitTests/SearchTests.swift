@@ -93,4 +93,27 @@ struct SearchTests {
         #expect(m.lineText.count == 300 && m.lineText.contains("needle"))
         #expect(m.range == NSRange(location: 1000, length: 6))
     }
+
+    @Test func reportsTruncation() async throws {
+        let root = try makeTree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(FolderSearch.markdownFileList(in: root, limit: 3).truncated == false)
+        let cut = FolderSearch.markdownFileList(in: root, limit: 2)
+        #expect(cut.files.count == 2 && cut.truncated)
+        #expect(try await FolderSearch.report("hello", in: root).truncated == false)
+        // b.markdown sorts last, so cutting the list at 2 files drops its match.
+        let report = try await FolderSearch.report("hello", in: root, fileLimit: 2)
+        #expect(report.truncated)
+        #expect(report.results.map { $0.url.lastPathComponent } == ["a.md"])
+        #expect(FolderSearch.fileLimit == 20_000)
+    }
+
+    @Test func matchLimitStopsEnumeration() throws {
+        let regex = try NSRegularExpression(pattern: "e")
+        let ns = String(repeating: "e\n", count: 2_000_000) as NSString
+        let found = FolderSearch.matches(of: regex, in: ns, limit: 3)
+        #expect(found.map(\.line) == [1, 2, 3])
+        #expect(found.map(\.range.location) == [0, 2, 4])
+        #expect(FolderSearch.matches(of: regex, in: ns, limit: 0).isEmpty)
+    }
 }
