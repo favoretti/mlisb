@@ -181,8 +181,13 @@ final class WideTableOverlayState {
     var clipObservers: [NSObjectProtocol] = []
     /// Band the overlays were last matched to, in text view coordinates; null before the first run.
     var reconciledBand = CGRect.null
-    /// How many times the reconcile ran (tests).
+    /// The text's height at the last reconcile.
+    var reconciledTextHeight: CGFloat = -1
+    /// Paragraphs restyled since, when restyles are all that asked for the queued reconcile.
+    var restyledRanges: [NSRange]?
+    /// How many times the reconcile ran, and how many times a restyle turned out not to need it (tests).
     var reconcileCount = 0
+    var skippedReconcileCount = 0
 
     deinit { clipObservers.forEach(NotificationCenter.default.removeObserver) }
 }
@@ -227,14 +232,80 @@ extension NativeTextView {
             )
             return
         }
+        // mlisb: asked for outright, so no restyle check may skip it.
+        wideTableOverlayState.restyledRanges = nil
+        queueWideTableOverlayUpdate()
+    }
+
+    /// mlisb: after a restyle of `paragraphs` (every keystroke, most caret moves). Queues a
+    /// reconcile that is dropped when it finds nothing an overlay shows can have changed.
+    func updateWideTableOverlays(afterRestyling paragraphs: [NSRange]) {
+        let state = wideTableOverlayState
+        guard !state.reconciledBand.isNull else {
+            updateWideTableOverlays()
+            return
+        }
+        if pendingWideTableOverlayUpdate {
+            state.restyledRanges?.append(contentsOf: paragraphs)
+        } else {
+            state.restyledRanges = paragraphs
+            queueWideTableOverlayUpdate()
+        }
+    }
+
+    private func queueWideTableOverlayUpdate() {
         if pendingWideTableOverlayUpdate { return }
         pendingWideTableOverlayUpdate = true
         RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self] in
             guard let self else { return }
             guard self.pendingWideTableOverlayUpdate else { return }
             self.pendingWideTableOverlayUpdate = false
+            let state = self.wideTableOverlayState
+            if let restyled = state.restyledRanges, self.wideTableOverlaysStand(afterRestyling: restyled) {
+                state.restyledRanges = nil
+                state.skippedReconcileCount += 1
+                return
+            }
             self.performWideTableOverlayUpdate()
         }
+    }
+
+    /// mlisb: whether a restyle left every overlay right: no wide table in the restyled
+    /// paragraphs, every overlay's anchor where it was, and the text as tall as before (so
+    /// nothing moved, and no table came into the band).
+    private func wideTableOverlaysStand(afterRestyling restyled: [NSRange]) -> Bool {
+        guard let storage = textStorage, let tlm = textLayoutManager,
+              let content = tlm.textContentManager else { return false }
+        let state = wideTableOverlayState
+        let length = storage.length
+        // A restyle of the whole document is rare; the reconcile costs less than laying it out here.
+        guard restyled.reduce(0, { $0 + $1.length }) <= 20_000 else { return false }
+        for range in restyled {
+            let clamped = NSIntersectionRange(range, NSRange(location: 0, length: length))
+            guard clamped.length > 0 else { continue }
+            var hasWideTable = false
+            storage.enumerateAttribute(.scrollableBlockSourceID, in: clamped, options: []) { value, _, stop in
+                if value is Int {
+                    hasWideTable = true
+                    stop.pointee = true
+                }
+            }
+            if hasWideTable { return false }
+        }
+        for (sourceID, overlay) in wideTableOverlays {
+            let location = overlay.anchorTextLocation
+            guard location >= 0, location < length,
+                  storage.attribute(.scrollableBlockSourceID, at: location, effectiveRange: nil) as? Int == sourceID
+            else { return false }
+        }
+        for range in restyled {
+            let clamped = NSIntersectionRange(range, NSRange(location: 0, length: length))
+            guard let start = content.location(content.documentRange.location, offsetBy: clamped.location),
+                  let end = content.location(start, offsetBy: clamped.length),
+                  let textRange = NSTextRange(location: start, end: end) else { return false }
+            tlm.ensureLayout(for: textRange)
+        }
+        return tlm.usageBoundsForTextContainer.height == state.reconciledTextHeight
     }
 
     /// Cheap per-frame overlay reposition on width change (no layout) — keeps tables glued to the text during resize.
@@ -335,6 +406,8 @@ extension NativeTextView {
         let state = wideTableOverlayState
         observeWideTableViewport()
         state.reconcileCount += 1
+        state.restyledRanges = nil
+        defer { state.reconciledTextHeight = tlm.usageBoundsForTextContainer.height }
 
         // mlisb: only anchors within one viewport height of the viewport get an overlay: each one
         // is a scroll view and, once shown, the table's pixels.

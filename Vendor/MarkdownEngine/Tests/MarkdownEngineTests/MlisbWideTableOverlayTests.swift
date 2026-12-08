@@ -199,4 +199,78 @@ struct MlisbWideTableOverlayTests {
         stage.expectOverlaysMatchViewport()
         #expect(!stage.textView.wideTableOverlays.isEmpty)
     }
+
+    // MARK: - After a restyle
+
+    private func type(_ text: String, at location: Int, in stage: Stage) {
+        stage.textView.setSelectedRange(NSRange(location: location, length: 0))
+        Self.drain()
+        stage.textView.insertText(text, replacementRange: NSRange(location: location, length: 0))
+        Self.drain()
+    }
+
+    @Test("Typing where no wide table is near does not run the reconcile")
+    func typingFarFromTablesSkipsTheReconcile() throws {
+        let farProse = (0..<120).map { "Paragraph \($0) of plain prose, far above the only table." }
+            .joined(separator: "\n\n")
+        let stage = try stage("Opening paragraph.\n\n\(farProse)\n\n\(Self.wideTable(0))\n\nClosing paragraph.")
+        defer { stage.close() }
+        #expect(stage.textView.wideTableOverlays.isEmpty)
+        let state = stage.textView.wideTableOverlayState
+        Self.drain()
+        let ran = state.reconcileCount
+        let skipped = state.skippedReconcileCount
+
+        for (index, character) in "typed".enumerated() {
+            type(String(character), at: 7 + index, in: stage)
+        }
+        #expect(state.reconcileCount == ran)
+        #expect(state.skippedReconcileCount >= skipped + 5)
+
+        // The table is still found when scrolling reaches it.
+        stage.scroll(to: stage.maxScrollY)
+        #expect(stage.textView.wideTableOverlays.count == 1)
+        stage.expectOverlaysMatchViewport()
+    }
+
+    @Test("Typing below a table in view leaves its overlay alone; above it, the overlay follows")
+    func overlayFollowsEditsAboveIt() throws {
+        let stage = try stage(Self.document(tables: 1))
+        defer { stage.close() }
+        let state = stage.textView.wideTableOverlayState
+        let first = try #require(stage.wideTableFrames().first)
+        let overlay = try #require(stage.textView.wideTableOverlays[first.sourceID])
+        let text = stage.textView.string as NSString
+
+        // Below the table, same height: nothing to do.
+        Self.drain()
+        var ran = state.reconcileCount
+        type("x", at: text.range(of: "Paragraph 0").location, in: stage)
+        #expect(state.reconcileCount == ran)
+        stage.expectOverlaysMatchViewport()
+
+        // Above it, same height: the anchor moved by a character.
+        ran = state.reconcileCount
+        type("x", at: 0, in: stage)
+        #expect(state.reconcileCount > ran)
+        let storage = try #require(stage.textView.textStorage)
+        #expect(storage.attribute(.scrollableBlockSourceID, at: overlay.anchorTextLocation, effectiveRange: nil) as? Int
+                == first.sourceID)
+
+        // Above it, a line more: the table moved down and the overlay with it.
+        let before = overlay.frame.minY
+        type("\n", at: 0, in: stage)
+        #expect(stage.textView.wideTableOverlays[first.sourceID] === overlay)
+        #expect(overlay.frame.minY > before)
+        stage.expectOverlaysMatchViewport()
+
+        // The caret in the table shows its source; out again, the overlay is back in place.
+        stage.textView.setSelectedRange(NSRange(location: overlay.anchorTextLocation, length: 0))
+        Self.drain()
+        #expect(stage.textView.wideTableOverlays[first.sourceID] == nil)
+        stage.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        Self.drain()
+        #expect(stage.textView.wideTableOverlays[first.sourceID] != nil)
+        stage.expectOverlaysMatchViewport()
+    }
 }

@@ -269,9 +269,10 @@ extension NativeTextViewCoordinator {
         // Width-specific callers already have the exact new wide-table anchor
         // set and reconcile it after the one full height layout. Ordinary
         // styling still uses the coalesced storage-discovery path.
+        // mlisb: which drops the reconcile when these paragraphs cannot have changed an overlay.
         if case .all = content,
            let nativeTextView = textView as? NativeTextView {
-            nativeTextView.updateWideTableOverlays()
+            nativeTextView.updateWideTableOverlays(afterRestyling: paragraphCandidates)
         }
         return wideTableAnchorRanges
     }
