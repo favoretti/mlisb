@@ -79,15 +79,16 @@ extension NSView {
 }
 
 extension NSTextView {
-    /// Selects `range` and scrolls it into view. The text is laid out lazily, so lay it all out first:
-    /// until then a heading far down has no position to scroll to.
+    /// Selects `range` and scrolls it into view. The text is laid out lazily, so lay out everything above
+    /// it first: until then a heading far down has no position to scroll to.
     /// Scrolls the clip view itself: `scrollToVisible` stops at the engine's container view and moves nothing.
     func reveal(_ range: NSRange) {
         window?.makeFirstResponder(self)
         setSelectedRange(range)
         guard let tlm = textLayoutManager, let scrollView = enclosingScrollView else { return scrollRangeToVisible(range) }
-        tlm.ensureLayout(for: tlm.documentRange)
         guard let location = tlm.location(tlm.documentRange.location, offsetBy: range.location) else { return }
+        let layoutEnd = tlm.location(location, offsetBy: max(range.length, 1)) ?? tlm.documentRange.endLocation
+        if let upToTarget = NSTextRange(location: tlm.documentRange.location, end: layoutEnd) { tlm.ensureLayout(for: upToTarget) }
         // The range's own lines: a fragment is a whole paragraph or block, which can start far above.
         let end = tlm.location(location, offsetBy: range.length) ?? location
         var lines = CGRect.null
