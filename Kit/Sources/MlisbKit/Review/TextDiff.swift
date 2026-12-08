@@ -78,6 +78,11 @@ public enum TextDiff {
         return (utf16(o, p..<o.count - s), utf16(n, p..<n.count - s), base)
     }
 
+    static func utf16(_ text: String) -> [UInt16] {
+        var text = text
+        return text.withUTF8 { utf16($0, 0..<$0.count) }
+    }
+
     /// Valid UTF-8, as a String's always is, to UTF-16. `Array(string.utf16)` takes several times as long.
     private static func utf16(_ u: UnsafeBufferPointer<UInt8>, _ range: Range<Int>) -> [UInt16] {
         [UInt16](unsafeUninitializedCapacity: range.count) { out, count in

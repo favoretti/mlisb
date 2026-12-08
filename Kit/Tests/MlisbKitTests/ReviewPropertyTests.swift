@@ -249,4 +249,30 @@ struct ReviewPropertyTests {
             #expect(review.baseline.utf16.elementsEqual(current.utf16), "case \(n)")
         }
     }
+
+    /// The searches over the sorted changes against plain scans, also where typing left changes sharing a location.
+    @Test func lookupsAgreeWithAScanOfTheChanges() {
+        var gen = DocGenerator(rng: SeededRNG(state: 99))
+        for n in 0..<120 {
+            let (old, new) = gen.pair(lines: 0...25)
+            var review = ChangeReview(baseline: old, current: new)
+            var text = Array(new.utf16)
+            for _ in 0..<gen.int(0...6) {
+                guard let c = review.changes.randomElement(using: &gen.rng) else { break }
+                // Emptying a change leaves a removal's mark where the next change starts.
+                review.localEdit(range: c.range, replacement: "")
+                text.removeSubrange(c.range.location..<NSMaxRange(c.range))
+            }
+            let current = String(decoding: text, as: UTF16.self), changes = review.changes
+            for at in -1...text.count + 1 {
+                let scanned = changes.first { $0.range.location <= at && at < NSMaxRange($0.range) }
+                    ?? changes.first { $0.range.length == 0 && $0.range.location == at }
+                    ?? changes.first { NSMaxRange($0.range) == at && at <= text.count && ![10, 13].contains(text[at - 1]) }
+                #expect(review.change(at: at, in: current) == scanned, "case \(n) at \(at)")
+                #expect(review.change(at: at) { at > 0 && at <= text.count ? text[at - 1] : nil } == scanned, "case \(n) at \(at)")
+                #expect(review.next(after: at) == changes.first { $0.range.location > at } ?? changes.first, "case \(n) at \(at)")
+                #expect(review.previous(before: at) == changes.last { $0.range.location < at } ?? changes.last, "case \(n) at \(at)")
+            }
+        }
+    }
 }

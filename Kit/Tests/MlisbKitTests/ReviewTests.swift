@@ -220,6 +220,38 @@ struct ChangeReviewTests {
         #expect(r.baseline == "a\n" && r.changes.count == 1)
     }
 
+    @Test func markReviewedIgnoresAChangeOutsideTheText() {
+        var r = ChangeReview(baseline: "a\nb\n", current: "a\nB\n")
+        r.markReviewed(r.changes[0], current: "a\n")
+        #expect(r.baseline == "a\nb\n" && r.changes.count == 1)
+    }
+
+    @Test func baselineKeepsNonASCIITextThroughEdits() {
+        let current = "h\u{E9}llo 😀\nsecond 👩‍👧 line\nthird\n"
+        var r = ChangeReview(baseline: "h\u{E9}llo 😀\nsecond line\nthird\n", current: current)
+        #expect(r.changes.count == 1 && r.changes[0].oldText == "second line\n")
+        r.localEdit(range: nsr(6, 2), replacement: "🎉 cafe\u{301}")
+        #expect(r.baseline.utf16.elementsEqual("h\u{E9}llo 🎉 cafe\u{301}\nsecond line\nthird\n".utf16))
+        r.localEdit(range: nsr(0, 0), replacement: "日本\n")
+        r.markReviewed(r.changes[0], current: "日本\nh\u{E9}llo 🎉 cafe\u{301}\nsecond 👩‍👧 line\nthird\n")
+        #expect(r.changes.isEmpty)
+        #expect(r.baseline.utf16.elementsEqual("日本\nh\u{E9}llo 🎉 cafe\u{301}\nsecond 👩‍👧 line\nthird\n".utf16))
+    }
+
+    /// Loose: only catches a keystroke costing the whole document again (about 5 ms at this size).
+    @Test func typingCostDoesNotFollowTheDocumentSize() {
+        let lines = (0..<40_000).map { "line number \($0) of the document, naïvely\n" }
+        var edited = lines
+        for i in stride(from: 100, to: 40_000, by: 400) { edited[i] = "changed \(i)\n" }
+        var r = ChangeReview(baseline: lines.joined(), current: edited.joined())
+        #expect(r.changes.count == 100)
+        let took = ContinuousClock().measure {
+            for i in 0..<1000 { r.localEdit(range: nsr(700_000 + i, 0), replacement: "x") }
+        }
+        #expect(took < .seconds(2))
+        #expect(r.changes.count == 100 && r.baseline.utf16.count == lines.joined().utf16.count + 1000)
+    }
+
     @Test func nextPreviousWrap() throws {
         let r = ChangeReview(baseline: "1\n2\n3\n4\n5\n", current: "1\nX\n3\nY\n5\n")
         #expect(r.next(after: 0)?.range.location == 2)
