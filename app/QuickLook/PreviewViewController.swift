@@ -28,7 +28,7 @@ struct PreviewView: View {
         case .text(let text, let truncated):
             VStack(spacing: 0) {
                 if truncated {
-                    Text("Preview truncated: showing the first 1 MB.")
+                    Text("Preview truncated: showing the first 150 KB.")
                         .font(.callout).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(6).background(.bar)
                 }

@@ -61,11 +61,21 @@ struct PreviewContentTests {
         #expect(try load(Data("# hi".utf8)) == .text("# hi", truncated: false))
     }
 
-    @Test func largeFileIsCutAtOneMegabyteOnACharacterBoundary() throws {
+    @Test func largeFileIsCutAtTheLimitOnACharacterBoundary() throws {
         let data = Data(repeating: UInt8(ascii: "a"), count: PreviewContent.maxBytes - 1) + Data("é tail".utf8)
         guard case .text(let text, let truncated) = try load(data) else { Issue.record("not text"); return }
         #expect(truncated)
         #expect(text.utf8.count == PreviewContent.maxBytes - 1)
+    }
+
+    @Test func largeFileIsCutOnALineBoundary() throws {
+        let line = String(repeating: "é", count: 49) + "\n"   // 99 bytes, so the limit lands mid-line
+        let data = Data(String(repeating: line, count: PreviewContent.maxBytes / 99 + 10).utf8)
+        guard case .text(let text, let truncated) = try load(data) else { Issue.record("not text"); return }
+        #expect(truncated)
+        #expect(text.hasSuffix("\n"))
+        #expect(text.utf8.count <= PreviewContent.maxBytes)
+        #expect(text.utf8.count > PreviewContent.maxBytes - 99)
     }
 
     @Test func nonUTF8() throws {
