@@ -7,19 +7,53 @@ enum LineNumbers {
     static let gap: CGFloat = 4
 
     /// UTF-16 offset where each line starts; a trailing newline starts no line, as in `LineRequest`.
-    static func starts(in text: String) -> [Int] {
-        let ns = text as NSString
-        var starts = [0]
-        while true {
-            let end = NSMaxRange(ns.lineRange(for: NSRange(location: starts[starts.count - 1], length: 0)))
-            if end >= ns.length { break }
-            starts.append(end)
-        }
-        return starts
-    }
+    static func starts(in text: String) -> [Int] { scan(text as NSString, softBreaks: false) }
 
     /// Line starts of the editor's text, which shows a paragraph's lines joined at the file's offsets.
-    static func starts(displayed: String) -> [Int] { starts(in: SoftBreaks.storage(displayed)) }
+    static func starts(displayed text: String) -> [Int] { scan(text as NSString, softBreaks: true) }
+
+    static func starts(displayedIn text: NSString) -> [Int] { scan(text, softBreaks: true) }
+
+    /// One pass over the UTF-16 with the line breaks of `NSString.lineRange`: CR, LF, CRLF, NEL, LS and PS.
+    /// With `softBreaks`, the stand-ins for LF and CR in joined text count as those.
+    private static func scan(_ text: NSString, softBreaks: Bool) -> [Int] {
+        let length = text.length
+        var starts = [0]
+        // Where the line ending that was just seen ends, and whether it was a CR that an LF may join.
+        var pending: Int?
+        var afterCR = false
+        var buffer = [unichar](repeating: 0, count: 4096)
+        var base = 0
+        while base < length {
+            let count = min(buffer.count, length - base)
+            text.getCharacters(&buffer, range: NSRange(location: base, length: count))
+            for i in 0..<count {
+                var unit = buffer[i]
+                if softBreaks { unit = unit == 0x2005 ? 0x0A : unit == 0xFE03 ? 0x0D : unit }
+                if let end = pending {
+                    if afterCR, unit == 0x0A {
+                        pending = base + i + 1
+                        afterCR = false
+                        continue
+                    }
+                    starts.append(end)
+                    pending = nil
+                }
+                switch unit {
+                case 0x0A, 0x85, 0x2028, 0x2029:
+                    pending = base + i + 1
+                    afterCR = false
+                case 0x0D:
+                    pending = base + i + 1
+                    afterCR = true
+                default: break
+                }
+            }
+            base += count
+        }
+        if let end = pending, end < length { starts.append(end) }
+        return starts
+    }
 
     static func digits(lines: Int) -> Int { String(max(lines, 1)).count }
 
@@ -66,7 +100,7 @@ final class LineNumberOverlay: EditorOverlay {
 
     private var starts: [Int] {
         if let cached { return cached }
-        let starts = LineNumbers.starts(displayed: textView?.string ?? "")
+        let starts = LineNumbers.starts(displayedIn: (textView?.textStorage?.mutableString as NSString?) ?? "")
         cached = starts
         return starts
     }

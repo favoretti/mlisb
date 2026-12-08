@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownEngine
 import XCTest
 @testable import mlisb
 
@@ -33,6 +34,42 @@ import XCTest
         XCTAssertEqual(LineNumbers.starts(displayed: "one\u{2005}two\nthree"), [0, 4, 8])
         XCTAssertEqual(LineNumbers.starts(displayed: "one\u{FE03}\u{2005}two"), [0, 5])
         XCTAssertEqual(LineNumbers.starts(displayed: "- item\u{2005}\u{FE00}\u{FE00}more\nnext"), [0, 7, 14])
+    }
+
+    /// The implementation `starts(displayed:)` replaced, through `SoftBreaks.storage` and `NSString.lineRange`.
+    private func referenceStarts(displayed text: String) -> [Int] {
+        let ns = SoftBreaks.storage(text) as NSString
+        var starts = [0]
+        while true {
+            let end = NSMaxRange(ns.lineRange(for: NSRange(location: starts[starts.count - 1], length: 0)))
+            if end >= ns.length { break }
+            starts.append(end)
+        }
+        return starts
+    }
+
+    func testRandomTextGetsTheSameLinesAsLineRange() {
+        let units = ["a", "b", " ", "é", "😀", "\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}", "\u{0B}", "\u{0C}",
+                     "\u{2005}", "\u{FE03}", "\u{FE00}", "\u{FE01}", "\u{FE02}", "\u{FE03}\u{2005}"]
+        var state: UInt64 = 20_261_208
+        func next() -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(state >> 33)
+        }
+        for round in 0..<3000 {
+            let count = round % 50 == 0 ? 5000 + next() % 2000 : next() % 30
+            let text = (0..<count).map { _ in units[next() % units.count] }.joined()
+            XCTAssertEqual(LineNumbers.starts(displayed: text), referenceStarts(displayed: text), text.debugDescription)
+            XCTAssertEqual(LineNumbers.starts(displayedIn: text as NSString), referenceStarts(displayed: text))
+            let plain = String(utf16CodeUnits: text.utf16.map { [0x2005, 0xFE00, 0xFE01, 0xFE02, 0xFE03].contains($0) ? 0x78 : $0 },
+                               count: text.utf16.count)
+            XCTAssertEqual(LineNumbers.starts(in: plain), referenceStarts(displayed: plain))
+        }
+    }
+
+    func testCRLFSplitAcrossAChunkBoundary() {
+        let text = String(repeating: "a", count: 4095) + "\r\nb"
+        XCTAssertEqual(LineNumbers.starts(in: text), [0, 4097])
     }
 
     func testGutterGrowsWithDigits() {
