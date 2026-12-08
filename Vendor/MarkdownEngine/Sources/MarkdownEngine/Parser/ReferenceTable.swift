@@ -59,17 +59,6 @@ struct ReferenceTable {
         return nil
     }
 
-    /// Whether any line of `range` is a link or footnote definition (an edit there restyles every use).
-    static func touchesDefinition(in ns: NSString, range: NSRange) -> Bool {
-        var loc = range.location
-        while loc < NSMaxRange(range) {
-            let line = ns.lineRange(for: NSRange(location: loc, length: 0))
-            if linkDefinition(in: ns, line: line) != nil || footnoteMarker(in: ns, line: line) != nil { return true }
-            loc = NSMaxRange(line)
-        }
-        return false
-    }
-
     // MARK: - Line scanners
 
     private static func contentEnd(_ ns: NSString, _ line: NSRange) -> Int {

@@ -273,6 +273,8 @@ extension NativeTextViewCoordinator {
         let preEditTouchedStructure = pendingEditTouchedStructure
         pendingEditStructure = nil
         pendingEditTouchedStructure = false
+        // mlisb: paragraph text absorbs a definition line below it, so the line under the edit counts too.
+        let definitionBelow = EditLineStructure.definitionBelow(in: fullText, around: safeEditedRange, blocks: parsed.blocks)
         let extFenceStructureChanged: Bool
         // mlisb: the recorded lines describe THIS edit only when it is the one tracked edit (as for the census).
         if let preEdit, singleTrackedEdit, wtEditedFallback == nil, lengthDelta != Int.min,
@@ -280,8 +282,10 @@ extension NativeTextViewCoordinator {
             extFenceStructureChanged = EditLineStructure.changesDistantStructure(
                 before: preEdit.lines, after: postEditStructure,
                 roles: (preEdit.role, EditLineStructure.fenceRole(ofLineAt: safeEditedRange.location, in: fullText, blocks: parsed.blocks)))
+                || EditLineStructure.definitionBelowChanged(before: preEdit.below, after: definitionBelow)
         } else {
             extFenceStructureChanged = preEditTouchedStructure || postEditStructure.contains { !$0.isInert }
+                || definitionBelow != .none
         }
         lastRestyleWasFullDocument = codeBlockStructureChanged || extFenceStructureChanged
         if codeBlockStructureChanged || extFenceStructureChanged {
@@ -897,7 +901,8 @@ extension NativeTextViewCoordinator {
             let preLines = editWindowStructure(in: preNS, around: affectedCharRange)
             pendingEditStructure = (
                 affectedCharRange.location, affectedCharRange.length, preLines,
-                preEditParsed.flatMap { EditLineStructure.fenceRole(ofLineAt: affectedCharRange.location, in: preNS, blocks: $0.blocks) })
+                preEditParsed.flatMap { EditLineStructure.fenceRole(ofLineAt: affectedCharRange.location, in: preNS, blocks: $0.blocks) },
+                preEditParsed.map { EditLineStructure.definitionBelow(in: preNS, around: affectedCharRange, blocks: $0.blocks) })
             pendingEditTouchedStructure = pendingEditTouchedStructure || preLines.contains { !$0.isInert }
             // A programmatic sub-edit (e.g. list continuation) only OR-adds to
             // this signal, so it cannot clear the user keystroke's structural

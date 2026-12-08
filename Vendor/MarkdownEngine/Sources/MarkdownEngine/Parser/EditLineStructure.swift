@@ -3,8 +3,9 @@
 //  MarkdownEngine
 //
 //  mlisb: what one line of the text the parser is given contributes to
-//  pairings that reach past it. An edit that leaves this unchanged cannot
-//  re-pair distant lines, so it needs no whole-document restyle.
+//  pairings that reach past it — a fence line, a link or footnote definition.
+//  An edit that leaves this unchanged cannot re-pair distant lines or change
+//  how a label's uses render, so it needs no whole-document restyle.
 //
 
 import Foundation
@@ -18,13 +19,18 @@ struct EditLineStructure: Equatable {
         let bare: Bool
     }
 
+    enum Definition: Equatable {
+        case link(label: String, target: String, title: String?)
+        case footnote(id: String)
+    }
+
     /// Where a fence line sits in the parsed blocks.
     enum FenceRole: Equatable { case outside, opener, interior }
 
-    /// Any edit on the line counts: a setext / rule line, an extension fence, an HTML comment or
-    /// container tag, a definition.
+    /// Any edit on the line counts: a setext / rule line, an extension fence, an HTML comment or container tag.
     var always = false
     var fence: Fence?
+    var definition: Definition?
 
     var isInert: Bool { self == EditLineStructure() }
 
@@ -53,16 +59,17 @@ struct EditLineStructure: Equatable {
             out.always = true
             return out
         }
-        // A definition line changes how every use of its label renders.
-        if ReferenceTable.touchesDefinition(in: ns, range: line) {
-            out.always = true
-            return out
-        }
 
         if let open = FenceScanner.opening(in: ns, line: line) {
             let headEnd = line.location + open.fenceStart + open.length
             out.fence = Fence(head: ns.substring(with: NSRange(location: line.location, length: headEnd - line.location)),
                               bare: blank(ns, from: headEnd, to: end))
+        }
+
+        if let def = ReferenceTable.linkDefinition(in: ns, line: line) {
+            out.definition = .link(label: ReferenceTable.normalize(def.label), target: def.target, title: def.title)
+        } else if let marker = ReferenceTable.footnoteMarker(in: ns, line: line) {
+            out.definition = .footnote(id: ReferenceTable.normalize(ns.substring(with: marker.id)))
         }
         return out
     }
@@ -127,5 +134,23 @@ struct EditLineStructure: Equatable {
         guard let block = block(atLineOf: location, in: ns, blocks: blocks) else { return nil }
         guard block.kind == .fencedCode else { return .outside }
         return ns.lineRange(for: NSRange(location: location, length: 0)).location == block.range.location ? .opener : .interior
+    }
+
+    /// A definition-shaped line right below the edited lines. Paragraph text above absorbs such a
+    /// line, so an edit there can make or unmake the definition without touching it.
+    enum DefinitionBelow: Equatable { case none, definition, absorbed }
+
+    static func definitionBelow(in ns: NSString, around range: NSRange, blocks: [Block]) -> DefinitionBelow {
+        guard let span = span(in: ns, around: range), NSMaxRange(span) < ns.length else { return .none }
+        let line = ns.lineRange(for: NSRange(location: NSMaxRange(span), length: 0))
+        guard ReferenceTable.linkDefinition(in: ns, line: line) != nil
+                || ReferenceTable.footnoteMarker(in: ns, line: line) != nil else { return .none }
+        guard let block = block(atLineOf: line.location, in: ns, blocks: blocks) else { return .absorbed }
+        return block.kind == .linkDefinition || block.kind == .footnoteDefinition ? .definition : .absorbed
+    }
+
+    /// `before` is nil when the blocks before the edit are not known.
+    static func definitionBelowChanged(before: DefinitionBelow?, after: DefinitionBelow) -> Bool {
+        after != .none && before != after
     }
 }

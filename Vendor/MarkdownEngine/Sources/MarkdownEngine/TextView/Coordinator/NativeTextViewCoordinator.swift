@@ -201,7 +201,8 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     /// mlisb: the PRE-edit structure of the lines the pending edit touches — captured in
     /// shouldChangeTextIn so textDidChange can tell an edit that re-pairs distant lines
     /// (full restyle) from one that leaves them as they were.
-    var pendingEditStructure: (location: Int, oldLength: Int, lines: [EditLineStructure], role: EditLineStructure.FenceRole?)?
+    var pendingEditStructure: (location: Int, oldLength: Int, lines: [EditLineStructure],
+                               role: EditLineStructure.FenceRole?, below: EditLineStructure.DefinitionBelow?)?
     /// mlisb: whether any proposed edit since the last restyle touched such a line — what decides
     /// when the recorded lines cannot be trusted to describe the edit (several edits, IME, undo).
     var pendingEditTouchedStructure = false
