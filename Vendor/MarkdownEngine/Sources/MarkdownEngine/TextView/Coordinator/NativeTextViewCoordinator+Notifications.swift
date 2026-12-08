@@ -74,6 +74,9 @@ extension NativeTextViewCoordinator {
         if let sender = notification.object as? NSTextView, sender !== tv {
             return
         }
+        // mlisb: before the first rebuild there is nothing styled to refresh, and the rebuild
+        // styles under the appearance of its moment.
+        guard didInitialFormatting else { return }
         let fullRange = NSRange(location: 0, length: (tv.string as NSString).length)
         restyleTextView(tv, paragraphCandidates: [fullRange])
     }

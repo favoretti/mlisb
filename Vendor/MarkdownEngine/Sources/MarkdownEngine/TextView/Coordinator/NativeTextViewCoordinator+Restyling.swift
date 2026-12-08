@@ -26,6 +26,7 @@ extension NativeTextViewCoordinator {
         // at the end of this method.
         isRebuildingDocument = true
         defer { isRebuildingDocument = false }
+        (textView as? NativeTextView)?.fullStylePassCount += 1
         // A rebuild means a different document (or a mode flip): drop the caret
         // ink resolved for the old one instead of carrying it into this text.
         resolvedCaretColor = nil
@@ -46,6 +47,7 @@ extension NativeTextViewCoordinator {
             wikiLinkMetadata = displayState.metadata
         }
         (textView as? NativeTextView)?.joinsLines = !rawMode && SoftBreaks.applies(to: text)  // mlisb
+        (textView as? NativeTextView)?.hasLoadedDocument = true
 
         // Claimed BEFORE the assignment: `textView.string =` re-enters
         // textViewDidChangeSelection synchronously, whose updateCodeBlockSelection
@@ -191,7 +193,9 @@ extension NativeTextViewCoordinator {
             theme: configuration.theme
         )
 
-        if let tlm = textView.textLayoutManager {
+        // mlisb: not while the view has no width (the first pass, before SwiftUI sizes it). That
+        // layout is thrown away when the width arrives, which lays the document out itself.
+        if let tlm = textView.textLayoutManager, textView.frame.width > 0 {
             if invalidateLayout {
                 tlm.invalidateLayout(for: tlm.documentRange)
             }
@@ -238,6 +242,10 @@ extension NativeTextViewCoordinator {
     ) -> [NSRange] {
         // Raw mode: no restyling; typing keeps base attrs via the typing shim.
         guard !configuration.rawSourceMode else { return [] }
+        if let native = textView as? NativeTextView, let length = native.textStorage?.length, length > 0,
+           paragraphCandidates.contains(where: { $0.location == 0 && $0.length >= length }) {
+            native.fullStylePassCount += 1
+        }
         let (baseFont, paragraphStyle) = TextStylingService.makeBaseFontAndStyle(
             fontName: fontName,
             fontSize: fontSize,

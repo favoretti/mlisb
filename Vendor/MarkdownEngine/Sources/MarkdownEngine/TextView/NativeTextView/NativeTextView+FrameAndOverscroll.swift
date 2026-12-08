@@ -25,8 +25,7 @@ extension NativeTextView {
         let lineHeight = layoutBridgeDefaultLineHeight(for: self.baseFont, using: layoutBridge)
         // File switch/resize forces full layout until height settles; typing stays O(edit).
         if debugTag == "?" { pendingFullLayoutMeasure = true }
-        // mlisb: during an animated resize the full measure waits for the width to settle.
-        let forcedFullLayout = pendingFullLayoutMeasure && !isSettlingWidth
+        let forcedFullLayout = pendingFullLayoutMeasure && canMeasureFullLayout
         let measured = measuredBaseContentHeight(
             minimumHeight: lineHeight,
             forceFullLayout: forcedFullLayout
@@ -53,6 +52,10 @@ extension NativeTextView {
         activeBottomOverscroll = resolvedOverscroll
         applyManagedFrameSize(width: targetWidth ?? frame.size.width)
     }
+
+    /// mlisb: whether a pending full measure can run now. During an animated resize it waits for
+    /// the width to settle, and a view with no width yet has nothing worth laying out.
+    var canMeasureFullLayout: Bool { !isSettlingWidth && frame.width > 0 }
 
     /// Re-run the policy with the CURRENT base content height — no TextKit
     /// re-measure. For header-band changes (runs per animation frame).

@@ -26,6 +26,8 @@ final class NativeTextView: NSTextView {
     var pendingFullLayoutMeasure = false
     /// mlisb: test seam. Whole-document layouts asked for by height measures and rebuilds.
     var fullLayoutPassCount = 0
+    /// mlisb: test seam. Style passes over the whole document (rebuilds and full restyles).
+    var fullStylePassCount = 0
     /// Coalesces wide-table overlay updates to once per runloop (resize fires many per frame).
     var pendingWideTableOverlayUpdate = false
     /// Coalesces table restyles to the latest width once per run-loop turn.
@@ -43,6 +45,9 @@ final class NativeTextView: NSTextView {
     // (so the pre-click caret is restored — a link click isn't caret placement).
     var linkClickDidFire = false
     var linkClickDidNavigate = false
+
+    /// mlisb: set by the first rebuild. `makeNSView` loads no text; the first update pass does.
+    var hasLoadedDocument = false
 
     /// mlisb: the text shows paragraph lines joined (`SoftBreaks`); what leaves the view is converted back.
     var joinsLines = false

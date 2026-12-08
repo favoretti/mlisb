@@ -25,8 +25,19 @@ enum LayoutWorkHost {
             var config = MarkdownEditorConfiguration.default
             config.textInsets = TextInsets(horizontal: 60, vertical: 12)
             config.wideTableOverflow = 40
+            config.services.syntaxHighlighter = NotifyingHighlighter()
             return NativeTextViewWrapper(text: $model.text, configuration: config)
         }
+    }
+
+    /// Like the app's highlighter, it has an appearance notification, which the text view posts
+    /// when SwiftUI adopts it.
+    struct NotifyingHighlighter: SyntaxHighlighter {
+        static let appearance = Notification.Name("mlisb.layoutwork.appearance")
+        func codeFont(size: CGFloat) -> NSFont { NSFont.monospacedSystemFont(ofSize: size, weight: .regular) }
+        func backgroundColor() -> NSColor { NSColor.textBackgroundColor.withAlphaComponent(0) }
+        func highlight(code: String, language: String?) -> NSAttributedString? { nil }
+        var appearanceDidChangeNotification: Notification.Name? { Self.appearance }
     }
 
     static var windows: [NSWindow] = []
@@ -118,6 +129,43 @@ struct MlisbReloadLayoutWorkTests {
         await LayoutWorkHost.spin(0.2)
         #expect(tv.fullLayoutPassCount - before == 2)
         #expect(abs(tv.baseContentHeight - LayoutWorkHost.fullMeasure(tv)) <= 0.5)
+        window.close()
+    }
+}
+
+@MainActor
+@Suite("mlisb layout work: open", .serialized)
+struct MlisbOpenLayoutWorkTests {
+    @Test("an open styles the document once and lays it out at its real width only")
+    func openWork() async throws {
+        let doc = LayoutWorkHost.document(sections: 120)
+        let (window, sv, tv, c) = try await LayoutWorkHost.stage(LayoutWorkHost.Model(doc))
+        window.displayIfNeeded()
+        await LayoutWorkHost.spin(0.2)
+        #expect(sv.contentView.bounds.width > 0)
+        #expect(tv.string.hasPrefix("## Section 0"))
+        #expect(c.didInitialFormatting)
+        #expect(tv.fullStylePassCount == 1)
+        // The viewport resize, the frame echo, the table pass and a settling width may each ask
+        // once, depending on how the first layout passes fall. Before, an open asked seven to
+        // nine times, twice of them for a view with no width.
+        #expect(tv.fullLayoutPassCount >= 1)
+        #expect(tv.fullLayoutPassCount <= 5, "asked \(tv.fullLayoutPassCount) times")
+        #expect(tv.pendingFullLayoutMeasure == false)
+        #expect(abs(tv.baseContentHeight - LayoutWorkHost.fullMeasure(tv)) <= 0.5)
+        // Styled, not just loaded.
+        let headingFont = tv.textStorage?.attribute(.font, at: 3, effectiveRange: nil) as? NSFont
+        #expect((headingFont?.pointSize ?? 0) > tv.baseFont.pointSize)
+        window.close()
+    }
+
+    @Test("an appearance change after the open restyles once")
+    func appearanceAfterOpen() async throws {
+        let model = LayoutWorkHost.Model(LayoutWorkHost.document(sections: 20))
+        let (window, _, tv, _) = try await LayoutWorkHost.stage(model)
+        let before = tv.fullStylePassCount
+        NotificationCenter.default.post(name: LayoutWorkHost.NotifyingHighlighter.appearance, object: tv)
+        #expect(tv.fullStylePassCount == before + 1)
         window.close()
     }
 }

@@ -323,8 +323,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         textView.isEditable = isEditable
         textView.isSelectable = true
         textView.isRichText = true
-        let initialState = WikiLinkService.makeDisplayState(from: text) { configuration.services.wikiLinks.name(forID: $0) }
-        textView.string = initialState.display
+        // mlisb: the text is not loaded here. The first update pass rebuilds the storage from the
+        // binding; loaded here as well, the document was styled and laid out twice.
         textView.delegate = context.coordinator
         textView.textContentStorage?.delegate = context.coordinator  // mlisb: see +LayoutParagraphs
         textView.isVerticallyResizable = true
@@ -377,16 +377,12 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         textView.frame = NSRect(x: 0, y: 0, width: initialWidth, height: textView.frame.height)
         container.addSubview(textView)
         scrollView.documentView = container
-        // Force full-document layout at init so paragraph heights are known
-        // upfront; otherwise TextKit 2 viewport layout causes scroll drift.
-        textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
 
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
         scrollView.clampToInsets()
         scrollView.reflectScrolledClipView(scrollView.contentView)
 
         context.coordinator.textView = textView
-        context.coordinator.wikiLinkMetadata = initialState.metadata
         context.coordinator.onCaretRectChange = onCaretRectChange
         context.coordinator.onTextMutation = onTextMutation
         context.coordinator.onBuildContextMenu = onBuildContextMenu
@@ -758,7 +754,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         context.coordinator.fontSize = fontSize
         // The binding replaces this document's text from outside (a reload, a
         // remount's empty first pass): the stack was recorded on what is shown now.
-        if !isNodeSwitch {
+        // mlisb: not on a new view's first pass. It holds no document yet, and an empty baseline
+        // would drop the stack on the first edit (that re-enables a manager AppKit has disabled).
+        if !isNodeSwitch, textView.hasLoadedDocument {
             context.coordinator.noteUndoBaseline(for: documentId, text: textView.string)
         }
         context.coordinator.rebuildTextStorageAndStyle(
@@ -769,8 +767,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         )
         textView.recalcOverscroll(for: nsView)
         // mlisb: the rebuild laid the whole document out and the line above measured it, so the
-        // frame change that follows need not lay it out again. A width still settling keeps it.
-        if !textView.isSettlingWidth { textView.pendingFullLayoutMeasure = false }
+        // frame change that follows need not lay it out again.
+        if textView.canMeasureFullLayout { textView.pendingFullLayoutMeasure = false }
         (nsView as? ClampedScrollView)?.clampToInsets()
         if externalReplace {  // mlisb: clampToInsets limits it to the new height
             nsView.contentView.scroll(to: NSPoint(x: nsView.contentView.bounds.origin.x, y: keptScrollY))
