@@ -21,6 +21,10 @@ extension NSAttributedString.Key {
 }
 
 extension NativeTextViewCoordinator {
+    // mlisb: only this many matches around the current one are painted; the count and
+    // navigation cover all of them, and every navigation re-renders the window.
+    static let maxHighlightedFindMatches = 2000
+
     /// Legacy path: the host computes match ranges and posts them. Kept for compatibility, but
     /// it trusts SOURCE-coordinate ranges, which misalign wherever the displayed text is shorter
     /// than the source (node links etc.). Prefer `handleFindQuery`.
@@ -162,10 +166,13 @@ extension NativeTextViewCoordinator {
         }
         guard !highlighted.isEmpty else { return }
 
+        // mlisb: one edit cycle for all ranges; one per range took 40 s for 25k matches.
+        storage.beginEditing()
         for range in highlighted {
             storage.removeAttribute(.backgroundColor, range: range)
             storage.removeAttribute(.findHighlight, range: range)
         }
+        storage.endEditing()
         // Raw source mode has no styling to restore; restyleParagraphs no-ops there.
         restyleParagraphs(highlighted.map { text.paragraphRange(for: $0) }, in: textView)
     }
@@ -184,16 +191,25 @@ extension NativeTextViewCoordinator {
         let highlightColor = theme.findMatchHighlight.withAlphaComponent(matchAlpha)
         let currentHighlightColor = theme.findCurrentMatchHighlight
 
-        for (i, matchRange) in allRanges.enumerated() {
+        // mlisb: paint a window of matches centred on the current one.
+        let cap = Self.maxHighlightedFindMatches
+        var windowStart = 0
+        var windowEnd = allRanges.count
+        if allRanges.count > cap {
+            windowStart = min(max(currentIndex - cap / 2, 0), allRanges.count - cap)
+            windowEnd = windowStart + cap
+        }
+
+        // mlisb: one edit cycle for all matches; one per match took 40 s for 25k matches.
+        storage?.beginEditing()
+        for i in windowStart..<windowEnd {
+            let matchRange = allRanges[i]
             guard matchRange.location + matchRange.length <= fullRange.length else { continue }
             let color = (i == currentIndex) ? currentHighlightColor : highlightColor
             storage?.addAttribute(.backgroundColor, value: color, range: matchRange)
             storage?.addAttribute(.findHighlight, value: true, range: matchRange)
         }
-
-        if let tlm = tv.textLayoutManager {
-            tlm.ensureLayout(for: tlm.documentRange)
-        }
+        storage?.endEditing()
 
         // Scroll the current match into view.
         guard allRanges.indices.contains(currentIndex) else { return }
@@ -208,6 +224,12 @@ extension NativeTextViewCoordinator {
               let matchStart = tlm.textContentManager?.location(tlm.documentRange.location, offsetBy: range.location) else {
             tv.scrollRangeToVisible(range)
             return
+        }
+        // mlisb: fragment y positions below unlaid text are estimates; lay out up to the match
+        // instead of the whole document.
+        if let matchEnd = tlm.textContentManager?.location(matchStart, offsetBy: range.length),
+           let layoutRange = NSTextRange(location: tlm.documentRange.location, end: matchEnd) {
+            tlm.ensureLayout(for: layoutRange)
         }
         tlm.enumerateTextLayoutFragments(from: matchStart, options: [.ensuresLayout]) { fragment in
             let cv = scrollView.contentView
@@ -248,8 +270,10 @@ extension NativeTextViewCoordinator {
         }
 
         clearFindHighlights(in: tv)
-        if let tlm = tv.textLayoutManager {
-            tlm.ensureLayout(for: tlm.documentRange)
+        // mlisb: the anchor's y depends only on the text above it; skip the rest of the document.
+        if let tlm = tv.textLayoutManager, let anchor = anchorTextRange,
+           let layoutRange = NSTextRange(location: tlm.documentRange.location, end: anchor.endLocation) {
+            tlm.ensureLayout(for: layoutRange)
         }
 
         if let tlm = tv.textLayoutManager, let anchor = anchorTextRange {
