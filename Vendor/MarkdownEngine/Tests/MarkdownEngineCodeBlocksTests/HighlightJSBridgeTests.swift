@@ -135,10 +135,35 @@ struct HighlightJSBridgeTests {
         #expect(try color(of: token, in: code, language: language) == Self.foreground)
     }
 
-    @Test("An unknown language falls back to detection")
+    @Test("An unknown language is plain, not detected")
     func unknownLanguage() throws {
         let code = "def f():\n    return 1"
-        #expect(try color(of: "return", in: code, language: "no-such-language") == Self.keyword)
+        #expect(try color(of: "return", in: code, language: "no-such-language") == Self.foreground)
+    }
+
+    @Test("No language is plain, not detected", arguments: [nil, "", "  "] as [String?])
+    func noLanguage(label: String?) throws {
+        let code = "def f():\n    return 1"
+        #expect(try color(of: "return", in: code, language: label) == Self.foreground)
+        #expect(try color(of: "def", in: code, language: label) == Self.foreground)
+    }
+
+    @Test("A labelled swift block is still tokenised")
+    func labelledSwift() throws {
+        #expect(try color(of: "let", in: "let a = 1", language: "swift") == Self.keyword)
+    }
+
+    @Test("text and plaintext stay plain", arguments: ["text", "plaintext"])
+    func plainText(label: String) throws {
+        #expect(try color(of: "return", in: "return 1", language: label) == Self.foreground)
+    }
+
+    @Test("A block without a language is cached")
+    func unlabelledIsCached() throws {
+        let code = "let a = 1"
+        let first = try #require(Self.bridge.highlight(code: code, language: nil))
+        let second = try #require(Self.bridge.highlight(code: code, language: nil))
+        #expect(first === second)
     }
 
     @Test("An embedded language is coloured")

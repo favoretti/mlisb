@@ -81,8 +81,8 @@ public final class HighlightJSBridge: SyntaxHighlighter, @unchecked Sendable {
         self.lightBackground = lightBackground ?? lightTheme.background
         self.darkBackground = darkBackground ?? darkTheme.background
         self.preferredFontNames = preferredFontNames
-        highlightCache.countLimit = 256
-        highlightCache.totalCostLimit = 2_000_000
+        highlightCache.countLimit = 4096  // mlisb: a document with hundreds of blocks must fit, or every reload re-highlights all
+        highlightCache.totalCostLimit = 16_000_000
 
         if autoSwitchAppearance {
             appearanceObserver = DistributedNotificationCenter.default.addObserver(
@@ -199,8 +199,10 @@ private final class HighlightJS {
     // and operator), so in code languages that plain text is lexed the way
     // CodeMirror's modes do it: `identifier`, `title.function.invoke`,
     // `property`, `operator`, `punctuation`. Markup, data and shells are left
-    // alone - their plain text is prose, values or command arguments. Lexing
-    // runs after detection, so it cannot sway `highlightAuto`.
+    // alone - their plain text is prose, values or command arguments.
+    //
+    // mlisb: no language, or one highlight.js lacks, yields no tokens (plain code, as on
+    // GitHub): `highlightAuto` tries every grammar and costs ~1 s for a 200-line block.
     private static let tokenizeScript = #"""
     var __markdownEngineCodeLanguages = ["python", "javascript", "typescript", "swift", "go", "rust",
       "java", "kotlin", "c", "cpp", "csharp", "objectivec", "ruby", "php", "scala", "dart", "lua",
@@ -209,9 +211,10 @@ private final class HighlightJS {
       .filter(function (language) { return !!language; });
 
     var __markdownEngineTokenize = function (code, language) {
-      var result = language && hljs.getLanguage(language)
-        ? hljs.highlight(code, { language: language, ignoreIllegals: true })
-        : hljs.highlightAuto(code);
+      if (!language || !hljs.getLanguage(language)) {
+        return JSON.stringify({ length: code.length, tokens: [] });
+      }
+      var result = hljs.highlight(code, { language: language, ignoreIllegals: true });
       var root = result._emitter && result._emitter.rootNode;
       if (!root) { return null; }
       var tokens = [];
