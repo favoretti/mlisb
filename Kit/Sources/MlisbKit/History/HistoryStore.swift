@@ -28,20 +28,42 @@ public struct HistoryStore: Sendable {
     }
 
     private let directory: URL
+    private let lock: NSLock
+    var afterPlan: (@Sendable () -> Void)?  // test hook: runs between planning and applying a prune
 
     /// The app passes a folder inside Application Support.
-    public init(directory: URL) { self.directory = directory }
+    public init(directory: URL) {
+        self.directory = directory
+        self.lock = Self.locks.lock(for: directory.standardizedFileURL.path)
+    }
+
+    // One lock per directory, shared by every instance in the process.
+    private static let locks = Locks()
+    private final class Locks: @unchecked Sendable {
+        private let guardLock = NSLock()
+        private var byPath: [String: NSLock] = [:]
+        func lock(for path: String) -> NSLock {
+            guardLock.withLock {
+                if let l = byPath[path] { return l }
+                let l = NSLock()
+                byPath[path] = l
+                return l
+            }
+        }
+    }
 
     /// Records `text` as the newest version of `file`. Returns nil (and stores nothing) when it equals the newest version.
     @discardableResult
     public func record(_ text: String, for file: URL, origin: Origin, date: Date = Date()) throws -> Version? {
-        var index = readIndex(file) ?? Index(path: file.standardizedFileURL.path)
-        let id = try storeBlob(text)
-        if index.versions.first?.id == id { return nil }
-        let version = Version(id: id, date: date, byteCount: text.utf8.count, origin: origin)
-        index.versions.insert(version, at: 0)
-        try write(index, to: indexURL(file))
-        return version
+        try lock.withLock {
+            var index = readIndex(file) ?? Index(path: file.standardizedFileURL.path)
+            let id = try storeBlob(text)
+            if index.versions.first?.id == id { return nil }
+            let version = Version(id: id, date: date, byteCount: text.utf8.count, origin: origin)
+            index.versions.insert(version, at: 0)
+            try write(index, to: indexURL(file))
+            return version
+        }
     }
 
     public func versions(for file: URL) -> [Version] { readIndex(file)?.versions ?? [] }
@@ -50,9 +72,11 @@ public struct HistoryStore: Sendable {
 
     /// The reviewed baseline survives closing the file.
     public func setReviewedBaseline(_ text: String, for file: URL) throws {
-        var index = readIndex(file) ?? Index(path: file.standardizedFileURL.path)
-        index.baseline = try storeBlob(text)
-        try write(index, to: indexURL(file))
+        try lock.withLock {
+            var index = readIndex(file) ?? Index(path: file.standardizedFileURL.path)
+            index.baseline = try storeBlob(text)
+            try write(index, to: indexURL(file))
+        }
     }
 
     public func reviewedBaseline(for file: URL) -> String? {
@@ -60,37 +84,73 @@ public struct HistoryStore: Sendable {
     }
 
     /// Retention: 30 days, 25 MB per file, 250 MB overall. Always keeps each file's newest version and baseline.
+    /// Plans from a snapshot without the lock, then applies each change to the current index under it.
     public func prune(now: Date = Date()) throws {
+        let started = Date()
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(at: directory.appendingPathComponent("index"), includingPropertiesForKeys: nil)) ?? []
-        var indexes: [(url: URL, index: Index)] = urls.compactMap { u in readIndex(at: u).map { (u, $0) } }
-        func size(_ id: String) -> Int {
-            (try? fm.attributesOfItem(atPath: blobURL(id).path)[.size] as? Int) ?? 0
-        }
-        func referenced() -> Set<String> {
-            Set(indexes.flatMap { $0.index.versions.map(\.id) + [$0.index.baseline].compactMap { $0 } })
-        }
+        let indexes: [(url: URL, index: Index)] = urls.compactMap { u in readIndex(at: u).map { (u, $0) } }
+        var sizes: [String: Int] = [:]
+        for b in blobFiles() { sizes[b.url.lastPathComponent] = b.size }
+        func size(_ id: String) -> Int { sizes[id] ?? 0 }
 
         let cutoff = now.addingTimeInterval(-30 * 86400)
-        for i in indexes.indices {
-            let kept = indexes[i].index.versions.enumerated().filter { $0.offset == 0 || $0.element.date >= cutoff }
-            indexes[i].index.versions = kept.map(\.element)
-            while indexes[i].index.versions.count > 1,
-                  indexes[i].index.versions.reduce(0, { $0 + size($1.id) }) >= 25 << 20 {
-                indexes[i].index.versions.removeLast()
+        var kept: [[Version]] = []
+        var dropped: [[Version]] = []
+        for (_, index) in indexes {
+            let vs = index.versions
+            var keep = vs.enumerated().filter { $0.offset == 0 || $0.element.date >= cutoff }.map(\.element)
+            var total = 0
+            for (n, v) in keep.enumerated() {
+                total += size(v.id)
+                if total >= 25 << 20 { keep.removeSubrange(max(1, n)...); break }
             }
-        }
-        while referenced().reduce(0, { $0 + size($1) }) >= 250 << 20 {
-            let oldest = indexes.indices.flatMap { i in indexes[i].index.versions.indices.dropFirst().map { (i, $0) } }
-                .min { indexes[$0.0].index.versions[$0.1].date < indexes[$1.0].index.versions[$1.1].date }
-            guard let o = oldest else { break }
-            indexes[o.0].index.versions.remove(at: o.1)
+            kept.append(keep)
+            var left = keep
+            dropped.append(vs.filter { v in
+                if let i = left.firstIndex(of: v) { left.remove(at: i); return false }
+                return true
+            })
         }
 
-        for (url, index) in indexes { try write(index, to: url) }
-        let live = referenced()
-        let blobs = (try? fm.contentsOfDirectory(at: directory.appendingPathComponent("blobs"), includingPropertiesForKeys: nil)) ?? []
-        for b in blobs where !live.contains(b.lastPathComponent) { try fm.removeItem(at: b) }
+        var refs: [String: Int] = [:]
+        for (i, (_, index)) in indexes.enumerated() {
+            for id in kept[i].map(\.id) + [index.baseline].compactMap({ $0 }) { refs[id, default: 0] += 1 }
+        }
+        var total = refs.keys.reduce(0) { $0 + size($1) }
+        let oldestFirst = kept.enumerated().flatMap { i, vs in vs.indices.dropFirst().map { (i, $0) } }
+            .sorted { (kept[$0.0][$0.1].date, $0.0, $0.1) < (kept[$1.0][$1.1].date, $1.0, $1.1) }
+        for (i, j) in oldestFirst where total >= 250 << 20 {
+            let v = kept[i][j]
+            dropped[i].append(v)
+            refs[v.id, default: 1] -= 1
+            if refs[v.id] == 0 { total -= size(v.id) }
+        }
+
+        afterPlan?()
+
+        for (n, (url, _)) in indexes.enumerated() where !dropped[n].isEmpty {
+            try lock.withLock {
+                guard var index = readIndex(at: url) else { return }
+                var pending = dropped[n]
+                let count = index.versions.count
+                index.versions = index.versions.enumerated().filter { offset, v in
+                    guard offset > 0, let p = pending.firstIndex(of: v) else { return true }
+                    pending.remove(at: p)
+                    return false
+                }.map(\.element)
+                if index.versions.count != count { try write(index, to: url) }
+            }
+        }
+
+        try lock.withLock {
+            var live = Set<String>()
+            for u in (try? fm.contentsOfDirectory(at: directory.appendingPathComponent("index"), includingPropertiesForKeys: nil)) ?? [] {
+                if let index = readIndex(at: u) { live.formUnion(index.versions.map(\.id) + [index.baseline].compactMap { $0 }) }
+            }
+            // A blob newer than `started` may belong to a record this prune never saw.
+            for b in blobFiles() where !live.contains(b.url.lastPathComponent) && b.date < started { try fm.removeItem(at: b.url) }
+        }
     }
 
     // MARK: Storage
@@ -104,6 +164,15 @@ public struct HistoryStore: Sendable {
     }
 
     private func blobURL(_ id: String) -> URL { directory.appendingPathComponent("blobs/\(id)") }
+
+    private func blobFiles() -> [(url: URL, size: Int, date: Date)] {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .creationDateKey]
+        let urls = (try? FileManager.default.contentsOfDirectory(at: directory.appendingPathComponent("blobs"), includingPropertiesForKeys: keys)) ?? []
+        return urls.map { u in
+            let v = try? u.resourceValues(forKeys: Set(keys))
+            return (u, v?.fileSize ?? 0, max(v?.contentModificationDate ?? .distantPast, v?.creationDate ?? .distantPast))
+        }
+    }
 
     private func readIndex(_ file: URL) -> Index? { readIndex(at: indexURL(file)) }
 
@@ -122,7 +191,7 @@ public struct HistoryStore: Sendable {
 
     private func storeBlob(_ text: String) throws -> String {
         let raw = Data(text.utf8), id = Self.sha(raw)
-        if (try? readBlob(id)) == nil {
+        if !FileManager.default.fileExists(atPath: blobURL(id).path) {
             try write(try (raw as NSData).compressed(using: .zlib) as Data, to: blobURL(id))
         }
         return id

@@ -149,4 +149,123 @@ struct HistoryTests {
         #expect(!names.contains(dead.id) && !names.contains("stray"))
         #expect(names.count == 2)
     }
+
+    // MARK: Retention equivalence
+
+    @Test func pruneCutoffIsInclusive() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        try store.record("edge", for: file, origin: .saved, date: now - 30 * day)
+        try store.record("older", for: file, origin: .saved, date: now - 30 * day - 1)
+        try store.record("new", for: file, origin: .saved, date: now)
+        try store.record("newest", for: file, origin: .saved, date: now + 1)
+        try store.prune(now: now)
+        #expect(store.versions(for: file).count == 3)
+    }
+
+    @Test func prunePerFileSizeCountsRepeatedBlobsEachTime() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        let a = try #require(try store.record("a", for: file, origin: .saved, date: now - 3 * day))
+        let b = try #require(try store.record("b", for: file, origin: .saved, date: now - 2 * day))
+        try store.record("a", for: file, origin: .saved, date: now - 1 * day)
+        try inflate(a, to: 13 << 20)
+        try store.prune(now: now)
+        let v = store.versions(for: file)
+        #expect(v.count == 2)
+        #expect(v.last == b)
+    }
+
+    @Test func pruneTotalSizeCountsSharedBlobOnce() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        var urls: [URL] = []
+        for i in 0..<10 {
+            let f = URL(fileURLWithPath: "/tmp/mlisb-test/f\(i).md")
+            urls.append(f)
+            let old = try #require(try store.record("old \(i)", for: f, origin: .saved, date: now - Double(i + 1) * day))
+            try store.record("new \(i)", for: f, origin: .saved, date: now)
+            try inflate(old, to: 24 << 20)
+        }
+        let twin = URL(fileURLWithPath: "/tmp/mlisb-test/twin.md")
+        urls.append(twin)
+        try store.record("old 0", for: twin, origin: .saved, date: now - 20 * day)
+        try store.record("new twin", for: twin, origin: .saved, date: now)
+        try store.prune(now: now)
+        #expect(urls.map { store.versions(for: $0).count } == Array(repeating: 2, count: 11))
+    }
+
+    @Test func pruneTotalSizeBaselineKeepsSharedBlobCounted() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        var urls: [URL] = []
+        var old10: HistoryStore.Version?
+        for i in 0..<11 {
+            let f = URL(fileURLWithPath: "/tmp/mlisb-test/f\(i).md")
+            urls.append(f)
+            let old = try #require(try store.record("old \(i)", for: f, origin: .saved, date: now - Double(i + 1) * day))
+            try store.record("new \(i)", for: f, origin: .saved, date: now)
+            if i == 10 {
+                old10 = old
+                try store.setReviewedBaseline("old 10", for: f)
+            }
+            try inflate(old, to: 24 << 20)
+        }
+        try store.prune(now: now)
+        #expect(urls.map { store.versions(for: $0).count } == Array(repeating: 2, count: 9) + [1, 1])
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("blobs/\(try #require(old10).id)").path))
+    }
+
+    // MARK: Concurrency and cost
+
+    @Test func pruneDoesNotLoseConcurrentWrites() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        let a = URL(fileURLWithPath: "/tmp/mlisb-test/a.md"), b = URL(fileURLWithPath: "/tmp/mlisb-test/b.md")
+        try store.record("a-old", for: a, origin: .saved, date: now - 40 * day)
+        try store.record("a0", for: a, origin: .saved, date: now - day)
+        try store.record("b0", for: b, origin: .saved, date: now - day)
+        try store.setReviewedBaseline("b-base", for: b)
+        let s = store
+        var racing = store
+        racing.afterPlan = {
+            _ = try? s.record("a-new", for: a, origin: .saved)
+            try? s.setReviewedBaseline("b-new", for: b)
+        }
+        try racing.prune(now: now)
+        let v = s.versions(for: a)
+        #expect(try v.map { try s.text(of: $0) } == ["a-new", "a0"])
+        #expect(s.reviewedBaseline(for: b) == "b-new")
+        #expect(s.versions(for: b).count == 1)
+    }
+
+    @Test func pruneLeavesUnchangedIndexesAlone() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        let other = URL(fileURLWithPath: "/tmp/mlisb-test/other.md")
+        try store.record("o", for: other, origin: .saved, date: now)
+        try store.record("a-old", for: file, origin: .saved, date: now - 40 * day)
+        try store.record("a", for: file, origin: .saved, date: now)
+        let stamp = Date(timeIntervalSince1970: 1_000_000)
+        for u in files("index") { try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: u.path) }
+        try store.prune(now: now)
+        let changed = files("index").filter {
+            (try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date) != stamp
+        }
+        #expect(changed.count == 1)
+        #expect(store.versions(for: file).count == 1)
+    }
+
+    @Test func pruneManyVersionsIsFast() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        for i in 0..<1000 {
+            let v = try #require(try store.record("v\(i)", for: file, origin: .saved, date: now - Double(1000 - i)))
+            try inflate(v, to: 1 << 20)
+        }
+        let t0 = Date()
+        try store.prune(now: now)
+        #expect(Date().timeIntervalSince(t0) < 1)
+        #expect(store.versions(for: file).count == 24)
+    }
 }
