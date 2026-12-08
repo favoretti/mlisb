@@ -121,9 +121,18 @@ final class WideTableOverlay: NSScrollView {
     /// Swap the rendered image after a restyle regenerated it.
     func updateImage(_ image: NSImage) {
         if tableImageView.image !== image {
+            tableImageView.image?.recache()   // mlisb: see releaseImage
             tableImageView.image = image
             tableImageView.frame = CGRect(origin: .zero, size: image.size)
         }
+    }
+
+    /// mlisb: an NSImage keeps the bitmap it was last drawn as (8 bytes a pixel under a
+    /// layer-backed image view) for as long as it lives, and the text storage keeps the image.
+    func releaseImage() {
+        let image = tableImageView.image
+        tableImageView.image = nil
+        image?.recache()
     }
 
     var horizontalOffset: CGFloat {
@@ -165,7 +174,39 @@ final class WideTableImageView: NSImageView {
 
 // MARK: - NativeTextView reconcile extension
 
+/// mlisb: what the reconcile keeps between runs. Associated with the text view, whose stored
+/// properties live in another file.
+final class WideTableOverlayState {
+    weak var observedClipView: NSClipView?
+    var clipObservers: [NSObjectProtocol] = []
+    /// Band the overlays were last matched to, in text view coordinates; null before the first run.
+    var reconciledBand = CGRect.null
+    /// How many times the reconcile ran (tests).
+    var reconcileCount = 0
+
+    deinit { clipObservers.forEach(NotificationCenter.default.removeObserver) }
+}
+
+private var wideTableOverlayStateKey: UInt8 = 0
+
 extension NativeTextView {
+
+    var wideTableOverlayState: WideTableOverlayState {
+        if let state = objc_getAssociatedObject(self, &wideTableOverlayStateKey) as? WideTableOverlayState {
+            return state
+        }
+        let state = WideTableOverlayState()
+        objc_setAssociatedObject(self, &wideTableOverlayStateKey, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return state
+    }
+
+    /// mlisb: the part of the text view its scroll view shows; nil when the view does not scroll
+    /// itself, and then every wide table keeps an overlay.
+    var wideTableViewport: CGRect? {
+        guard configuration.heightBehavior != .fitsContent,
+              let clipView = enclosingScrollView?.contentView else { return nil }
+        return convert(clipView.bounds, from: clipView)
+    }
 
     /// Coalesce overlay updates to one per runloop tick (resize fires bursts).
     /// The first run is synchronous to avoid a load flash.
@@ -176,7 +217,9 @@ extension NativeTextView {
         layoutAlreadySettled: Bool = false,
         knownWideTableAnchorRanges: [NSRange]? = nil
     ) {
-        if immediately || wideTableOverlays.isEmpty {
+        // mlisb: no overlay is the usual state when no wide table is near the viewport, so the
+        // first run is told by the band.
+        if immediately || wideTableOverlayState.reconciledBand.isNull {
             pendingWideTableOverlayUpdate = false
             performWideTableOverlayUpdate(
                 layoutAlreadySettled: layoutAlreadySettled,
@@ -208,6 +251,66 @@ extension NativeTextView {
         }
     }
 
+    /// mlisb: overlays exist only near the viewport, so scrolling has to bring them in. The scroll
+    /// view's other observers live elsewhere; this one belongs to the overlays.
+    private func observeWideTableViewport() {
+        let state = wideTableOverlayState
+        let clipView = enclosingScrollView?.contentView
+        guard state.observedClipView !== clipView else { return }
+        state.clipObservers.forEach(NotificationCenter.default.removeObserver)
+        state.clipObservers = []
+        state.observedClipView = clipView
+        guard let clipView else { return }
+        clipView.postsBoundsChangedNotifications = true
+        clipView.postsFrameChangedNotifications = true
+        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+            state.clipObservers.append(NotificationCenter.default.addObserver(
+                forName: name, object: clipView, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.wideTableViewportDidChange() }
+            })
+        }
+    }
+
+    private func wideTableViewportDidChange() {
+        guard let viewport = wideTableViewport, viewport.height > 0 else { return }
+        let band = wideTableOverlayState.reconciledBand
+        // Half a viewport of overlays is still ahead in both directions: nothing to do.
+        if !band.isNull,
+           band.minY <= viewport.minY - viewport.height / 2,
+           band.maxY >= viewport.maxY + viewport.height / 2 {
+            return
+        }
+        // Queued run-loop blocks run before the next display, so a jump past the band (find, an
+        // outline click) gets its overlays in the frame that shows it.
+        updateWideTableOverlays()
+    }
+
+    /// mlisb: the characters whose layout fragments reach into `band` (text container
+    /// coordinates). Lays out those fragments only, never the document.
+    private func characterRange(
+        coveringBand band: CGRect,
+        in tlm: NSTextLayoutManager
+    ) -> NSRange {
+        let document = tlm.documentRange
+        let start: NSTextLocation = tlm.textLayoutFragment(for: CGPoint(x: 1, y: band.midY))?
+            .rangeInElement.location
+            ?? (band.midY <= 0 ? document.location : document.endLocation)
+        var lower = start
+        var upper = start
+        tlm.enumerateTextLayoutFragments(from: start, options: [.reverse, .ensuresLayout]) { fragment in
+            lower = fragment.rangeInElement.location
+            return fragment.layoutFragmentFrame.minY > band.minY
+        }
+        tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            upper = fragment.rangeInElement.endLocation
+            return fragment.layoutFragmentFrame.maxY < band.maxY
+        }
+        let location = tlm.offset(from: document.location, to: lower)
+        let end = tlm.offset(from: document.location, to: upper)
+        return NSRange(location: location, length: max(0, end - location))
+    }
+
     /// Walk storage; create / position / destroy overlays to match attrs.
     func performWideTableOverlayUpdate(
         layoutAlreadySettled: Bool = false,
@@ -229,50 +332,56 @@ extension NativeTextView {
         let host: NSView = breakout ? (superview ?? self) : self
         let hostBounds = host.bounds
 
+        let state = wideTableOverlayState
+        observeWideTableViewport()
+        state.reconcileCount += 1
+
+        // mlisb: only anchors within one viewport height of the viewport get an overlay: each one
+        // is a scroll view and, once shown, the table's pixels.
+        let overlayT0 = DispatchTime.now().uptimeNanoseconds
+        var searchRange = NSRange(location: 0, length: storage.length)
+        if let viewport = wideTableViewport {
+            state.reconciledBand = viewport.insetBy(dx: 0, dy: -viewport.height)
+            guard viewport.height > 0 else {
+                removeWideTableOverlays(keeping: [], from: host)
+                return
+            }
+            let bandRange = characterRange(
+                coveringBand: state.reconciledBand.offsetBy(dx: 0, dy: -textContainerOrigin.y),
+                in: tlm
+            )
+            searchRange = NSIntersectionRange(searchRange, bandRange)
+        } else {
+            state.reconciledBand = .infinite
+            // Settle layout before measuring — stale fragments would yield wrong anchor Ys.
+            if !layoutAlreadySettled {
+                tlm.ensureLayout(for: tlm.documentRange)
+            }
+        }
+        PerfTrace.stamp("wideTableOverlay.ensureLayout(band)",
+                        Double(DispatchTime.now().uptimeNanoseconds - overlayT0) / 1_000_000,
+                        "band=\(searchRange.length) docLen=\(storage.length)")
+
         let anchorRanges: [NSRange]
         if let knownWideTableAnchorRanges {
-            anchorRanges = knownWideTableAnchorRanges
+            anchorRanges = knownWideTableAnchorRanges.filter {
+                $0.location >= searchRange.location && $0.location < NSMaxRange(searchRange)
+            }
         } else {
-            // Ordinary edits do not carry table results, so discover anchors
-            // once. Width restyles pass their exact new anchor set and avoid
-            // this full-storage walk entirely.
-            let scanStarted = DispatchTime.now().uptimeNanoseconds
+            // Ordinary edits do not carry table results, so discover the
+            // anchors. Width restyles pass their exact new anchor set.
             var discovered: [NSRange] = []
-            let fullRange = NSRange(location: 0, length: storage.length)
             storage.enumerateAttribute(
                 .scrollableBlockSourceID,
-                in: fullRange,
+                in: searchRange,
                 options: []
             ) { value, attrRange, _ in
                 if value is Int { discovered.append(attrRange) }
             }
             anchorRanges = discovered
-            let scanMs = Double(
-                DispatchTime.now().uptimeNanoseconds - scanStarted
-            ) / 1_000_000
-            if scanMs > 0.3 {
-                PerfTrace.stamp(
-                    "wideTableOverlay.anchorScan",
-                    scanMs,
-                    "wide=\(anchorRanges.isEmpty ? 0 : 1) docLen=\(storage.length)"
-                )
-            }
-        }
-        guard !anchorRanges.isEmpty else {
-            removeAllWideTableOverlays()
-            return
         }
 
         var seenSourceIDs: Set<Int> = []
-
-        // Settle layout before measuring — stale fragments would yield wrong anchor Ys.
-        let overlayT0 = DispatchTime.now().uptimeNanoseconds
-        if !layoutAlreadySettled {
-            tlm.ensureLayout(for: tlm.documentRange)
-        }
-        PerfTrace.stamp("wideTableOverlay.ensureLayout(fullDoc)",
-                        Double(DispatchTime.now().uptimeNanoseconds - overlayT0) / 1_000_000,
-                        "settled=\(layoutAlreadySettled ? 1 : 0) docLen=\(storage.length)")
 
         for attrRange in anchorRanges {
             guard attrRange.location != NSNotFound,
@@ -332,16 +441,30 @@ extension NativeTextView {
             }
         }
 
-        for (sourceID, overlay) in wideTableOverlays where !seenSourceIDs.contains(sourceID) {
-            host.setNeedsDisplay(overlay.frame)
+        removeWideTableOverlays(keeping: seenSourceIDs, from: host)
+    }
+
+    /// mlisb: an overlay that goes (its table left the band, or the document) leaves its
+    /// horizontal offset for the one that replaces it and gives up the table's pixels.
+    private func removeWideTableOverlays(keeping kept: Set<Int>, from host: NSView?) {
+        for (sourceID, overlay) in wideTableOverlays where !kept.contains(sourceID) {
+            host?.setNeedsDisplay(overlay.frame)
+            let offset = overlay.horizontalOffset
+            tableHorizontalScrollOffsets[sourceID] = offset > 0 ? offset : nil
             overlay.removeFromSuperview()
+            overlay.releaseImage()
             wideTableOverlays.removeValue(forKey: sourceID)
         }
     }
 
     /// Drop all overlays synchronously (file switch path).
     func removeAllWideTableOverlays() {
-        for (_, overlay) in wideTableOverlays { overlay.removeFromSuperview() }
+        for (_, overlay) in wideTableOverlays {
+            overlay.removeFromSuperview()
+            overlay.releaseImage()
+        }
         wideTableOverlays.removeAll()
+        // mlisb: the next document's first reconcile runs at once, as on load.
+        wideTableOverlayState.reconciledBand = .null
     }
 }
