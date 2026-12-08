@@ -169,8 +169,15 @@ enum BlockParser {
             } else if buf[i] == 0x7E, i + 2 < end, buf[i + 1] == 0x7E, buf[i + 2] == 0x7E {   // mlisb: ~~~
                 return true
             } else if buf[i] == 0x3C, i + 1 < end {   // mlisb: `<!--`, `<p`, `<div`, `</p`, `</div` pair with a distant closer
-                let n = buf[i + 1] == 0x2F && i + 2 < end ? buf[i + 2] | 0x20 : buf[i + 1] | 0x20
-                if buf[i + 1] == 0x21 || n == 0x70 || n == 0x64 { return true }
+                if buf[i + 1] == 0x21 { return true }
+                // mlisb: the name must be exactly `p` or `div`, then a blank, `/`, `>` or the line's end, as
+                // GFMHTML reads a tag (`<pre>`, `<path>`, `<Payload>`, `<P: Protocol>` pair with nothing).
+                var k = buf[i + 1] == 0x2F ? i + 2 : i + 1
+                let name = k
+                while k < end, k - name < 4, isHTMLNameChar(buf[k]) { k += 1 }
+                let isP = k - name == 1 && buf[name] | 0x20 == 0x70
+                let isDiv = k - name == 3 && buf[name] | 0x20 == 0x64 && buf[name + 1] | 0x20 == 0x69 && buf[name + 2] | 0x20 == 0x76
+                if isP || isDiv, k == end || [0x20, 0x09, 0x0A, 0x0D, 0x2F, 0x3E].contains(buf[k]) { return true }
             } else if buf[i] == 0x2D, i + 2 < end, buf[i + 1] == 0x2D, buf[i + 2] == 0x3E {   // mlisb: `-->`
                 return true
             }
@@ -620,6 +627,11 @@ enum BlockParser {
     /// A block-LaTeX opener: a line whose content starts with `$$`.
     private static func isBlockLatexOpen(_ line: String) -> Bool {
         line.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("$$")
+    }
+
+    /// mlisb: a character GFMHTML reads as part of a tag name.
+    private static func isHTMLNameChar(_ c: unichar) -> Bool {
+        (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || (c >= 0x30 && c <= 0x39) || c == 0x2D || c == 0x5F
     }
 
     /// mlisb: whether `buf[from..<to]` is 3+ of one of `=` / `-` and spaces only.

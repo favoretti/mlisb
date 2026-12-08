@@ -3,9 +3,10 @@
 //  MarkdownEngine
 //
 //  mlisb: what one line of the text the parser is given contributes to
-//  pairings that reach past it — a fence line, a link or footnote definition.
-//  An edit that leaves this unchanged cannot re-pair distant lines or change
-//  how a label's uses render, so it needs no whole-document restyle.
+//  pairings that reach past it — a fence line, an HTML comment or aligned
+//  container tag, a link or footnote definition. An edit that leaves this
+//  unchanged cannot re-pair distant lines or change how a label's uses render,
+//  so it needs no whole-document restyle.
 //
 
 import Foundation
@@ -19,6 +20,16 @@ struct EditLineStructure: Equatable {
         let bare: Bool
     }
 
+    /// A `<p>` / `<div>` tag opening the line, as `GFMHTML.block` and `enclosingAlignment` read it.
+    struct HTMLLead: Equatable {
+        let name: String
+        let closing: Bool
+        let align: String?
+        let blockIndent: Bool      // at most 3 spaces before it: it can open a block
+        let blankAfter: Bool       // nothing but blanks after the tag
+        let closedOnLine: Bool     // its first same-name closer ends the line
+    }
+
     enum Definition: Equatable {
         case link(label: String, target: String, title: String?)
         case footnote(id: String)
@@ -27,9 +38,13 @@ struct EditLineStructure: Equatable {
     /// Where a fence line sits in the parsed blocks.
     enum FenceRole: Equatable { case outside, opener, interior }
 
-    /// Any edit on the line counts: a setext / rule line, an extension fence, an HTML comment or container tag.
-    var always = false
+    var always = false             // a setext / rule line or an extension fence: any edit re-pairs
     var fence: Fence?
+    var opensComment = false       // `<!--` after at most 3 spaces
+    var closesComment = false      // `-->` anywhere
+    var closesOwnComment = false   // `-->` after the line's own `<!--`
+    var htmlLead: HTMLLead?
+    var htmlClosers: [String] = [] // names of `</p>` / `</div>` tags that end the line
     var definition: Definition?
 
     var isInert: Bool { self == EditLineStructure() }
@@ -53,17 +68,47 @@ struct EditLineStructure: Equatable {
             out.always = true
             return out
         }
-        // HTML comments and aligned containers pair an opener with a distant closer, like a fence.
-        let lowered = text.lowercased()
-        if ["<!--", "-->", "<p", "<div", "</p", "</div"].contains(where: { lowered.contains($0) }) {
-            out.always = true
-            return out
-        }
 
         if let open = FenceScanner.opening(in: ns, line: line) {
             let headEnd = line.location + open.fenceStart + open.length
             out.fence = Fence(head: ns.substring(with: NSRange(location: line.location, length: headEnd - line.location)),
                               bare: blank(ns, from: headEnd, to: end))
+        }
+
+        var first = line.location
+        while first < end, ns.character(at: first) == 0x20 || ns.character(at: first) == 0x09 { first += 1 }
+        var spaces = line.location
+        while spaces < end, spaces - line.location < 3, ns.character(at: spaces) == 0x20 { spaces += 1 }
+        let blockIndent = first <= spaces
+
+        let wholeLine = NSRange(location: line.location, length: end - line.location)
+        out.closesComment = ns.range(of: "-->", options: [], range: wholeLine).location != NSNotFound
+        if blockIndent, end - first >= 4, ns.substring(with: NSRange(location: first, length: 4)) == "<!--" {
+            out.opensComment = true
+            out.closesOwnComment = ns.range(of: "-->", options: [],
+                                            range: NSRange(location: first + 4, length: end - first - 4)).location != NSNotFound
+        }
+
+        if first < end, ns.character(at: first) == 0x3C, let tag = GFMHTML.tag(ns, at: first, end: end),
+           tag.name == "p" || tag.name == "div" {
+            let align = tag.attribute("align")?.value.lowercased()
+            if tag.closing || align != nil {
+                var closed = false
+                if !tag.closing, let close = GFMHTML.closingTag(for: tag, ns, end: end) {
+                    closed = blank(ns, from: NSMaxRange(close.range), to: end)
+                }
+                out.htmlLead = HTMLLead(name: tag.name, closing: tag.closing, align: align, blockIndent: blockIndent,
+                                        blankAfter: blank(ns, from: NSMaxRange(tag.range), to: end), closedOnLine: closed)
+            }
+        }
+        var i = line.location
+        while i + 3 < end {
+            if ns.character(at: i) == 0x3C, ns.character(at: i + 1) == 0x2F,
+               let tag = GFMHTML.tag(ns, at: i, end: end), tag.closing, tag.name == "p" || tag.name == "div",
+               blank(ns, from: NSMaxRange(tag.range), to: end), !out.htmlClosers.contains(tag.name) {
+                out.htmlClosers.append(tag.name)
+            }
+            i += 1
         }
 
         if let def = ReferenceTable.linkDefinition(in: ns, line: line) {
