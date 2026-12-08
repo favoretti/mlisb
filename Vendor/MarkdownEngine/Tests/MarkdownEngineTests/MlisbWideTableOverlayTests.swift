@@ -87,6 +87,33 @@ struct MlisbWideTableOverlayTests {
 
         var viewport: CGRect { textView.convert(scrollView.contentView.bounds, from: scrollView.contentView) }
 
+        /// As the reader sees it, without settling the layout first: every overlay sits where its
+        /// table's line is laid out now, and every wide table TextKit has in its viewport has one.
+        func expectOverlaysSitOnTheirTables(sourceLocation: SourceLocation = #_sourceLocation) {
+            guard let storage = textView.textStorage, let tlm = textView.textLayoutManager,
+                  let bridge = textView.layoutBridge, let container = textView.textContainer else { return }
+            var anchors: [Int: NSRange] = [:]
+            storage.enumerateAttribute(.scrollableBlockSourceID, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                if let id = value as? Int { anchors[id] = range }
+            }
+            for (id, overlay) in textView.wideTableOverlays {
+                guard let range = anchors[id] else {
+                    Issue.record("an overlay without a table", sourceLocation: sourceLocation)
+                    continue
+                }
+                let rect = bridge.boundingRect(forCharacterRange: range, in: container)
+                #expect(abs(overlay.frame.minY - (textView.textContainerOrigin.y + rect.minY)) <= 0.5,
+                        "an overlay off its table's line", sourceLocation: sourceLocation)
+            }
+            guard let shown = tlm.textViewportLayoutController.viewportRange else { return }
+            let start = tlm.offset(from: tlm.documentRange.location, to: shown.location)
+            let end = tlm.offset(from: tlm.documentRange.location, to: shown.endLocation)
+            for (id, range) in anchors where range.location >= start && range.location < end {
+                #expect(textView.wideTableOverlays[id] != nil, "a table in view has no overlay",
+                        sourceLocation: sourceLocation)
+            }
+        }
+
         /// Overlays sit on the tables in view, and none is kept far from it.
         func expectOverlaysMatchViewport(sourceLocation: SourceLocation = #_sourceLocation) {
             let viewport = viewport
@@ -169,6 +196,27 @@ struct MlisbWideTableOverlayTests {
         stage.expectOverlaysMatchViewport()
     }
 
+    @Test("Overlays stay on their tables while scrolling back up through text laid out anew")
+    func overlaysStayOnTheirTablesScrollingUp() throws {
+        let stage = try stage(Self.document(tables: 40))
+        defer { stage.close() }
+        // A line more at the top: TextKit lays the text below out again as it is reached.
+        stage.textView.insertText("\n", replacementRange: NSRange(location: 0, length: 0))
+        Self.drain()
+        stage.scroll(to: stage.maxScrollY)
+        stage.expectOverlaysSitOnTheirTables()
+        var y = stage.maxScrollY
+        var sawOverlays = 0
+        while y > 0 {
+            y = max(0, y - 130)
+            stage.scroll(to: min(y, stage.maxScrollY))
+            stage.expectOverlaysSitOnTheirTables()
+            sawOverlays += stage.textView.wideTableOverlays.count
+        }
+        #expect(sawOverlays > 40)
+        stage.expectOverlaysMatchViewport()
+    }
+
     @Test("An overlay dropped and made again keeps its sideways scroll position")
     func recreatedOverlayRestoresItsOffset() throws {
         let stage = try stage(Self.document(tables: 40))
@@ -198,6 +246,102 @@ struct MlisbWideTableOverlayTests {
         stage.textView.updateWideTableOverlays()
         stage.expectOverlaysMatchViewport()
         #expect(!stage.textView.wideTableOverlays.isEmpty)
+    }
+
+    // MARK: - Bitmaps
+
+    @Test("Tables far from the viewport, narrow ones too, give up their bitmaps")
+    func tablesOutOfTheBandReleaseTheirBitmaps() throws {
+        let narrow = (0..<40).map { "| key \($0) | value |\n|---|---|\n| a | b |\n\n\(Self.prose)" }
+            .joined(separator: "\n\n")
+        let stage = try stage("Opening paragraph.\n\n\(narrow)\n\nClosing paragraph.")
+        defer { stage.close() }
+        #expect(stage.textView.wideTableOverlays.isEmpty)
+        let storage = try #require(stage.textView.textStorage)
+        var images: [NSImage] = []
+        storage.enumerateAttribute(.scrollableBlockFullRange, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if value != nil, let image = storage.attribute(.latexImage, at: range.location, effectiveRange: nil) as? NSImage {
+                images.append(image)
+            }
+        }
+        #expect(images.count == 40)
+        let first = try #require(images.first), last = try #require(images.last)
+        #expect(MarkdownStyler.countsTableBitmap(of: first))
+        #expect(!MarkdownStyler.countsTableBitmap(of: last))
+
+        stage.scroll(to: stage.maxScrollY)
+        #expect(!MarkdownStyler.countsTableBitmap(of: first))
+        #expect(MarkdownStyler.countsTableBitmap(of: last))
+
+        stage.textView.removeAllWideTableOverlays()
+        #expect(!MarkdownStyler.countsTableBitmap(of: last))
+    }
+
+    private func tableImage(_ source: String, width: CGFloat) throws -> NSImage {
+        let font = NSFont.systemFont(ofSize: 15)
+        let ctx = MarkdownStyler.StylingContext(
+            nsText: source as NSString,
+            tokens: [], codeTokens: [], activeTokenIndices: [],
+            baseFont: font, layoutBridge: nil, baseDefaultLineHeight: 18,
+            codeBackgroundColor: .windowBackgroundColor, latexMarkerFont: font,
+            configuration: .default, wikiLinkIDProvider: { _ in nil }
+        )
+        return MarkdownStyler.tableImage(
+            for: source,
+            parsed: try #require(MarkdownStyler.parseTableSource(source)),
+            ctx: ctx,
+            appearance: try #require(NSAppearance(named: .aqua)),
+            availableWidth: width
+        ).image
+    }
+
+    private func sentences(_ tag: String, rows: Int) -> String {
+        "| \(tag) | text |\n|---|---|\n" + (0..<rows).map {
+            "| row \($0) | a sentence long enough to wrap when the table is squeezed, word after word after word after word |"
+        }.joined(separator: "\n")
+    }
+
+    @Test("The bitmaps counted as held stay under the limit however many widths are shown")
+    func bitmapBytesStayUnderTheLimit() throws {
+        let source = sentences("bitmaps", rows: 120)
+        var shown: [NSImage] = []
+        for step in 0..<40 {
+            let rendered = try tableImage(source, width: 300 + CGFloat(step) * 7)
+            // Tens of megabytes each at 2x, were they all drawn.
+            #expect(MarkdownStyler.tableBitmapByteCount(of: rendered, scale: 2) > 30 * 1024 * 1024)
+            MarkdownStyler.noteTableImageShown(rendered, scale: 2)
+            shown.append(rendered)
+            #expect(MarkdownStyler.tableBitmapBytes <= MarkdownStyler.tableBitmapByteLimit)
+        }
+        let last = try #require(shown.last)
+        #expect(MarkdownStyler.countsTableBitmap(of: last))
+        #expect(!MarkdownStyler.countsTableBitmap(of: shown[0]))
+
+        shown.forEach(MarkdownStyler.releaseTableBitmap(of:))
+        #expect(!MarkdownStyler.countsTableBitmap(of: last))
+    }
+
+    @Test("A table image still draws after its bitmap is released")
+    func releasedImageDrawsAgain() throws {
+        let rendered = try tableImage(sentences("pixels", rows: 2), width: 400)
+        let target = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        func inked() -> Bool {
+            target.bitmapData.map { memset($0, 0, target.bytesPerRow * target.pixelsHigh) }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: target)
+            rendered.draw(in: NSRect(x: 0, y: 0, width: 400, height: 200))
+            NSGraphicsContext.restoreGraphicsState()
+            guard let data = target.bitmapData else { return false }
+            return (0..<target.bytesPerRow * target.pixelsHigh).contains { data[$0] != 0 }
+        }
+        #expect(inked())
+        MarkdownStyler.noteTableImageShown(rendered, scale: 1)
+        #expect(MarkdownStyler.countsTableBitmap(of: rendered))
+        MarkdownStyler.releaseTableBitmap(of: rendered)
+        #expect(!MarkdownStyler.countsTableBitmap(of: rendered))
+        #expect(inked())
     }
 
     // MARK: - After a restyle

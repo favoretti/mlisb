@@ -33,9 +33,135 @@ extension MarkdownStyler {
         // Must exceed a document's unique-table count or a full restyle (load /
         // theme / font change) re-renders every table (same thrash class as the
         // metadata cap). NSCache still auto-evicts under memory pressure.
+        // mlisb: no cost limit here: an entry is a drawing closure, not pixels, and evicting the
+        // image of a table still in the document frees nothing. See `tableBitmapByteLimit`.
         cache.countLimit = 2048
         return cache
     }()
+
+    // MARK: - mlisb: widths per table
+
+    /// mlisb: how a table's columns answer the width they are given. The picture only depends
+    /// on that width while the columns are being squeezed (`shrunk`).
+    struct TableWidthProfile {
+        /// Sums of the columns' one-line and longest-word widths, and what borders and padding add.
+        let sumMax: CGFloat
+        let sumMin: CGFloat
+        let chrome: CGFloat
+
+        enum Fit { case natural, minimum, shrunk }
+
+        func fit(in availableWidth: CGFloat) -> Fit {
+            let contentAvailable = availableWidth - chrome
+            guard contentAvailable > 0, sumMax > contentAvailable else { return .natural }
+            return sumMin >= contentAvailable ? .minimum : .shrunk
+        }
+
+        func widthKey(for availableWidth: CGFloat) -> String {
+            switch fit(in: availableWidth) {
+            case .natural: return "natural"
+            case .minimum: return "minimum"
+            // Lossless: fractional widths that round alike still wrap differently.
+            case .shrunk: return "\(Double(availableWidth).bitPattern)"
+            }
+        }
+    }
+
+    /// mlisb: per table (theme, extensions and source): its width profile, and the cache keys of
+    /// the widths it was last rendered at. Only the last two stay cached (a sidebar toggling, two
+    /// panes), so resizing does not pile up an image per width.
+    private static let tableWidthsLock = NSLock()
+    private static var tableWidths: [String: (profile: TableWidthProfile, keys: [NSString])] = [:]
+    private static let cachedWidthsPerTable = 2
+
+    private static func tableWidthProfile(for table: String) -> TableWidthProfile? {
+        tableWidthsLock.lock()
+        defer { tableWidthsLock.unlock() }
+        return tableWidths[table]?.profile
+    }
+
+    /// Records `key` as the table's latest width and returns the keys this pushes out.
+    private static func noteTableWidth(
+        _ key: NSString, profile: TableWidthProfile, for table: String
+    ) -> [NSString] {
+        tableWidthsLock.lock()
+        defer { tableWidthsLock.unlock() }
+        // Sized like the metadata cap; past it the profiles are measured again.
+        if tableWidths.count > tableMetaCap { tableWidths.removeAll() }
+        var keys = tableWidths[table]?.keys ?? []
+        keys.removeAll { $0 == key }
+        keys.append(key)
+        let superseded = Array(keys.dropLast(cachedWidthsPerTable))
+        tableWidths[table] = (profile, Array(keys.suffix(cachedWidthsPerTable)))
+        return superseded
+    }
+
+    // MARK: - mlisb: bitmaps
+
+    /// mlisb: a table image draws lazily and then keeps the bitmap it drew for as long as it
+    /// lives: 16-bit RGBA under AppKit's layers, 8 bytes a pixel. The text storage holds every
+    /// table's image, so the bitmaps are given up by hand: when a table leaves the surroundings
+    /// of the viewport, and the longest-held ones once those in use add up past this.
+    static let tableBitmapByteLimit = 200 * 1024 * 1024
+
+    private struct DrawnTableImage {
+        weak var image: NSImage?
+        let bytes: Int
+        let use: UInt64
+    }
+
+    private static let tableBitmapLock = NSLock()
+    private static var drawnTableImages: [ObjectIdentifier: DrawnTableImage] = [:]
+    private static var tableBitmapUse: UInt64 = 0
+
+    static func tableBitmapByteCount(of image: NSImage, scale: CGFloat) -> Int {
+        Int((image.size.width * scale).rounded(.up)) * Int((image.size.height * scale).rounded(.up)) * 8
+    }
+
+    /// Bytes of the bitmaps counted as held.
+    static var tableBitmapBytes: Int {
+        tableBitmapLock.lock()
+        defer { tableBitmapLock.unlock() }
+        return drawnTableImages.values.reduce(0) { $0 + ($1.image == nil ? 0 : $1.bytes) }
+    }
+
+    static func countsTableBitmap(of image: NSImage) -> Bool {
+        tableBitmapLock.lock()
+        defer { tableBitmapLock.unlock() }
+        return drawnTableImages[ObjectIdentifier(image)]?.image === image
+    }
+
+    /// A view is about to show `image` (main thread). Counts its bitmap and gives up the
+    /// longest-held others past the limit; one still on screen draws itself again when asked.
+    static func noteTableImageShown(_ image: NSImage, scale: CGFloat) {
+        let id = ObjectIdentifier(image)
+        var released: [NSImage] = []
+        tableBitmapLock.lock()
+        tableBitmapUse += 1
+        drawnTableImages = drawnTableImages.filter { $0.value.image != nil }
+        drawnTableImages[id] = DrawnTableImage(
+            image: image, bytes: tableBitmapByteCount(of: image, scale: scale), use: tableBitmapUse
+        )
+        var total = drawnTableImages.values.reduce(0) { $0 + $1.bytes }
+        if total > tableBitmapByteLimit {
+            for (key, entry) in drawnTableImages.sorted(by: { $0.value.use < $1.value.use }) where key != id {
+                guard total > tableBitmapByteLimit else { break }
+                if let held = entry.image { released.append(held) }
+                drawnTableImages[key] = nil
+                total -= entry.bytes
+            }
+        }
+        tableBitmapLock.unlock()
+        released.forEach { $0.recache() }
+    }
+
+    /// No view shows `image` any more (main thread): drop the bitmap it kept.
+    static func releaseTableBitmap(of image: NSImage) {
+        tableBitmapLock.lock()
+        drawnTableImages[ObjectIdentifier(image)] = nil
+        tableBitmapLock.unlock()
+        image.recache()
+    }
 
     /// Pixel-level fingerprint of a theme color: its sRGB components resolved
     /// under `appearance`. NSColor descriptions are not sound identities —
@@ -133,7 +259,7 @@ extension MarkdownStyler {
     /// Returns the rendered image for `source`, from cache when possible.
     /// `rendered` is true only when a fresh render actually happened.
     /// `availableWidth` caps the table's width (cells wrap onto extra lines);
-    /// it is part of the cache key because the layout depends on it.
+    /// it is part of the cache key where the layout depends on it.
     static func tableImage(
         for source: String,
         parsed: ParsedTable,
@@ -141,20 +267,26 @@ extension MarkdownStyler {
         appearance: NSAppearance,
         availableWidth: CGFloat
     ) -> (image: NSImage, rendered: Bool) {
-        // Rendering consumes the exact point width. Key it losslessly as well:
-        // fractional SwiftUI/split-view widths can differ by more than 0.5 pt
-        // while rounding to the same integer, which would otherwise reuse a
-        // stale image with the wrong wrapping, height, or right inset.
-        let widthKey = Double(availableWidth).bitPattern
         // The extension registry is part of the key: `==x==` in a cell renders
         // highlighted under one config and literal under another — those must
         // never share a cached image.
         let extensionKey = ctx.configuration.extensionRegistry.fingerprint
-        let key = (themeKeyPrefix(ctx: ctx, appearance: appearance) + "|x\(extensionKey)|w\(widthKey)|" + source) as NSString
-        if let cached = tableImageCache.object(forKey: key) {
-            return (cached, false)
+        let table = themeKeyPrefix(ctx: ctx, appearance: appearance) + "|x\(extensionKey)|" + source
+        // mlisb: a table that fits, or is already at its narrowest, looks the same at any such
+        // width and shares one image; only a table being squeezed is keyed by the exact width.
+        func key(_ profile: TableWidthProfile) -> NSString {
+            ("w\(profile.widthKey(for: availableWidth))|" + table) as NSString
         }
-        let image = renderTable(
+        func cached(_ profile: TableWidthProfile) -> NSImage? {
+            let key = key(profile)
+            guard let image = tableImageCache.object(forKey: key) else { return nil }
+            noteTableWidth(key, profile: profile, for: table).forEach(tableImageCache.removeObject(forKey:))
+            return image
+        }
+        if let profile = tableWidthProfile(for: table), let image = cached(profile) {
+            return (image, false)
+        }
+        let (image, profile) = renderTable(
             parsed,
             baseFont: ctx.baseFont,
             theme: ctx.configuration.theme,
@@ -164,7 +296,14 @@ extension MarkdownStyler {
             availableWidth: availableWidth,
             extensions: ctx.configuration.extensions
         )
+        // mlisb: the profile was not known (or was dropped), so the render came first; the image
+        // the document already shows wins over the new one.
+        if let image = cached(profile) {
+            return (image, false)
+        }
+        let key = key(profile)
         tableImageCache.setObject(image, forKey: key)
+        noteTableWidth(key, profile: profile, for: table).forEach(tableImageCache.removeObject(forKey:))
         return (image, true)
     }
 
@@ -517,7 +656,7 @@ extension MarkdownStyler {
         appearance: NSAppearance,
         availableWidth: CGFloat,
         extensions: [any MarkdownExtension] = []
-    ) -> NSImage {
+    ) -> (image: NSImage, profile: TableWidthProfile) {
         let columnCount = table.alignments.count
         let cellHPadding: CGFloat = 12
         let cellVPadding: CGFloat = 6
@@ -618,15 +757,18 @@ extension MarkdownStyler {
         let sumMax = maxWidths.reduce(0, +)
         let sumMin = minWidths.reduce(0, +)
         var columnWidths = maxWidths
-        if contentAvailable > 0, sumMax > contentAvailable {
-            if sumMin >= contentAvailable {
-                columnWidths = minWidths
-            } else {
-                let extra = contentAvailable - sumMin
-                let totalStretch = sumMax - sumMin
-                columnWidths = zip(minWidths, maxWidths).map { mn, mx in
-                    mn + (mx - mn) / totalStretch * extra
-                }
+        // mlisb: the same decision keys the image cache, so it is made in one place.
+        let profile = TableWidthProfile(sumMax: sumMax, sumMin: sumMin, chrome: chrome)
+        switch profile.fit(in: availableWidth) {
+        case .natural:
+            break
+        case .minimum:
+            columnWidths = minWidths
+        case .shrunk:
+            let extra = contentAvailable - sumMin
+            let totalStretch = sumMax - sumMin
+            columnWidths = zip(minWidths, maxWidths).map { mn, mx in
+                mn + (mx - mn) / totalStretch * extra
             }
         }
 
@@ -673,7 +815,7 @@ extension MarkdownStyler {
         let headerFill = mutedColor(alpha: 0.08)
 
         // Flipped image so AppKit handles the y-flip; a manual transform mirror would flip glyphs too.
-        return NSImage(size: size, flipped: true) { _ in
+        let image = NSImage(size: size, flipped: true) { _ in
             // Header row fill
             headerFill.setFill()
             NSBezierPath(rect: NSRect(
@@ -748,6 +890,7 @@ extension MarkdownStyler {
             }
             return true
         }
+        return (image, profile)
     }
 
     // MARK: - Scrollable table helpers

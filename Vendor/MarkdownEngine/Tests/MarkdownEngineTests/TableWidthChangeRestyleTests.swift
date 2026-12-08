@@ -773,8 +773,11 @@ struct TableWidthChangeRestyleTests {
             Harness.visibleWideTable(in: harness.textView)
         )
 
-        #expect(liveOverlay.image !== initialOverlay.image)
+        // mlisb: its words cannot break, so it is at its narrowest at every one of these widths
+        // and keeps one image; the overlay's frame is what follows the width.
+        #expect(liveOverlay.image === initialOverlay.image)
         #expect(liveOverlay.image === liveStorage.image)
+        #expect(abs(initialOverlay.frame.width - 900) <= 1)
         #expect(abs(liveOverlay.frame.width - 580) <= 1)
     }
 

@@ -188,8 +188,18 @@ final class WideTableOverlayState {
     /// How many times the reconcile ran, and how many times a restyle turned out not to need it (tests).
     var reconcileCount = 0
     var skippedReconcileCount = 0
+    /// The images of the tables in the band, wide or not: the ones that may have been drawn.
+    var bandTableImages: [ObjectIdentifier: NSImage] = [:]
 
-    deinit { clipObservers.forEach(NotificationCenter.default.removeObserver) }
+    func releaseTableBitmaps() {
+        bandTableImages.values.forEach(MarkdownStyler.releaseTableBitmap(of:))
+        bandTableImages = [:]
+    }
+
+    deinit {
+        clipObservers.forEach(NotificationCenter.default.removeObserver)
+        releaseTableBitmaps()
+    }
 }
 
 private var wideTableOverlayStateKey: UInt8 = 0
@@ -270,9 +280,10 @@ extension NativeTextView {
         }
     }
 
-    /// mlisb: whether a restyle left every overlay right: no wide table in the restyled
-    /// paragraphs, every overlay's anchor where it was, and the text as tall as before (so
-    /// nothing moved, and no table came into the band).
+    /// mlisb: whether a restyle left every overlay right: no rendered table in the restyled
+    /// paragraphs (a narrow one has no overlay, but its image is tracked), every overlay's anchor
+    /// where it was, and the text as tall as before (so nothing moved, and no table came into
+    /// the band).
     private func wideTableOverlaysStand(afterRestyling restyled: [NSRange]) -> Bool {
         guard let storage = textStorage, let tlm = textLayoutManager,
               let content = tlm.textContentManager else { return false }
@@ -283,14 +294,14 @@ extension NativeTextView {
         for range in restyled {
             let clamped = NSIntersectionRange(range, NSRange(location: 0, length: length))
             guard clamped.length > 0 else { continue }
-            var hasWideTable = false
-            storage.enumerateAttribute(.scrollableBlockSourceID, in: clamped, options: []) { value, _, stop in
-                if value is Int {
-                    hasWideTable = true
+            var hasTable = false
+            storage.enumerateAttribute(.scrollableBlockFullRange, in: clamped, options: []) { value, _, stop in
+                if value != nil {
+                    hasTable = true
                     stop.pointee = true
                 }
             }
-            if hasWideTable { return false }
+            if hasTable { return false }
         }
         for (sourceID, overlay) in wideTableOverlays {
             let location = overlay.anchorTextLocation
@@ -366,6 +377,7 @@ extension NativeTextView {
         let document = tlm.documentRange
         let start: NSTextLocation = tlm.textLayoutFragment(for: CGPoint(x: 1, y: band.midY))?
             .rangeInElement.location
+            ?? tlm.textViewportLayoutController.viewportRange?.location
             ?? (band.midY <= 0 ? document.location : document.endLocation)
         var lower = start
         var upper = start
@@ -424,6 +436,7 @@ extension NativeTextView {
                 in: tlm
             )
             searchRange = NSIntersectionRange(searchRange, bandRange)
+            noteTableImages(in: searchRange, of: storage)
         } else {
             state.reconciledBand = .infinite
             // Settle layout before measuring — stale fragments would yield wrong anchor Ys.
@@ -517,6 +530,28 @@ extension NativeTextView {
         removeWideTableOverlays(keeping: seenSourceIDs, from: host)
     }
 
+    /// mlisb: a table drawn by its layout fragment keeps a bitmap just as one in an overlay
+    /// does. The tables in the band are the ones that can have been drawn; one that left it (or
+    /// was replaced by a restyle) gives its bitmap up.
+    private func noteTableImages(in range: NSRange, of storage: NSTextStorage) {
+        let state = wideTableOverlayState
+        var inBand: [ObjectIdentifier: NSImage] = [:]
+        storage.enumerateAttribute(.scrollableBlockFullRange, in: range, options: []) { value, attrRange, _ in
+            guard value != nil,
+                  let image = storage.attribute(.latexImage, at: attrRange.location, effectiveRange: nil) as? NSImage
+            else { return }
+            inBand[ObjectIdentifier(image)] = image
+        }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        for (id, image) in inBand where state.bandTableImages[id] == nil {
+            MarkdownStyler.noteTableImageShown(image, scale: scale)
+        }
+        for (id, image) in state.bandTableImages where inBand[id] == nil {
+            MarkdownStyler.releaseTableBitmap(of: image)
+        }
+        state.bandTableImages = inBand
+    }
+
     /// mlisb: an overlay that goes (its table left the band, or the document) leaves its
     /// horizontal offset for the one that replaces it and gives up the table's pixels.
     private func removeWideTableOverlays(keeping kept: Set<Int>, from host: NSView?) {
@@ -539,5 +574,6 @@ extension NativeTextView {
         wideTableOverlays.removeAll()
         // mlisb: the next document's first reconcile runs at once, as on load.
         wideTableOverlayState.reconciledBand = .null
+        wideTableOverlayState.releaseTableBitmaps()
     }
 }

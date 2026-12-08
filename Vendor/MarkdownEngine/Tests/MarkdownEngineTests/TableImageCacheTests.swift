@@ -68,7 +68,9 @@ struct TableImageCacheTests {
     }
 
     @Test func fractionalWidthsDoNotShareAStaleImage() throws {
-        let source = "| fractional | width |\n|---|---|\n| a wrapping value | b |"
+        // mlisb: wide enough to be squeezed at these widths; a table that fits shares one image.
+        let source = "| fractional | width |\n|---|---|\n| a wrapping value that goes on word after word, "
+            + "well past what six hundred and sixty points can hold on a single line of this cell | b |"
         let parsed = try #require(MarkdownStyler.parseTableSource(source))
         let ctx = makeContext(for: source)
         let aqua = try #require(NSAppearance(named: .aqua))
