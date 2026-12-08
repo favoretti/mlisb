@@ -6,6 +6,39 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Review marks tell new text from reworded text. When an agent rewrites a section, added lines and
+  tables are green and only the lines that were reworded are amber, with the changed words marked.
+  Before, a section that grew from a few lines to a hundred showed as one amber block.
+- A very large rewrite, a moved section or changed line endings show as separate changes instead of
+  one block from the first difference to the last.
+- A selection longer than 20,000 characters, such as Select All in a large document, shows Markdown
+  syntax only in its last paragraph. Shorter selections show it throughout, as before.
+- A Quick Look preview shows the first 150 KB of a file, cut at a line break. Previewing a 1 MB
+  file took 18 seconds.
+- Folder search covers up to 20,000 files instead of 5,000 and says when it stopped there.
+
+### Fixed
+
+- Documents with many wide tables use far less memory: a 300 KB document with 190 of them took
+  2.4 GB after opening and takes about 150 MB now. Only the tables near what you are looking at are
+  kept ready, and tables you scroll past give their memory back.
+- Resizing the window or toggling the panel no longer adds memory for every new width.
+- Typing in a document with wide tables no longer lays the whole document out after each key.
+- A wide table could drift away from its place in the text after an edit followed by scrolling
+  elsewhere.
+- Large documents open about twice as fast, and so does reloading one that changed on disk.
+- The scroll bar no longer changes length while you scroll a long document, and the end of the
+  document stays reachable after pressing Return near the top.
+- Select All and other very long selections no longer hitch in large documents.
+- Review marks redraw only for the text on screen; one change covering most of a large file made
+  every scroll step slow.
+- Typing in a large file is lighter: tracking what you changed, the review baseline and line
+  numbers no longer copy the whole document on each key.
+- Exporting a very long document as JPEG uses a lower resolution when the image would be too tall,
+  and says to use PDF when it cannot fit. Before, it allocated gigabytes and then failed.
+
 ## [0.1.20] - 2026-12-08
 
 ### Changed

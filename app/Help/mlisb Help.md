@@ -35,7 +35,7 @@ print("Markdown like it should be")
 
 ## Seeing what changed
 
-When a file changes on disk while it is open, mlisb reloads it and marks what is different since you last looked: added lines in green, rewritten lines in amber, and a marker where lines were removed.
+When a file changes on disk while it is open, mlisb reloads it and marks what is different since you last looked: added lines in green, rewritten lines in amber, and a marker where lines were removed. Where a section was rewritten, each line is marked for what happened to it: new lines green, reworded lines amber.
 
 While there are changes, a review bar runs across the top of the text. It shows how many there are, or, once you step to one, which change you are on and what the line said before ("Was: …", or "Removed: …" for a removal).
 
@@ -49,7 +49,7 @@ If you were typing when the file changed, a banner lets you keep your version or
 ## Finding things
 
 - **Open Quickly** (⇧⌘O) finds a file in the folder, a heading in the document or any menu command.
-- **Find in Folder** (⇧⌘F) searches every Markdown file in the sidebar. **Find** (⌘F) searches the document.
+- **Find in Folder** (⇧⌘F) searches every Markdown file in the sidebar. A folder with more than 20,000 Markdown files is searched up to that number, and the results say so. **Find** (⌘F) searches the document.
 - **Table of Contents** (⇧⌘T) and **Problems** (⇧⌘M) open in the panel on the right. Problems lists broken links, anchors that point nowhere, malformed tables and code fences that never close.
 
 ## Setting up
@@ -100,8 +100,8 @@ pbpaste | mlisb -        # read piped text
 
 ## More
 
-- **File → Export** saves HTML, PDF, JPEG or ePub. **Edit → Copy as** copies plain text, rich text, Markdown or HTML.
-- Press Space on a Markdown file in Finder for a rendered preview. It fills the Quick Look window, so widen the window to see more.
+- **File → Export** saves HTML, PDF, JPEG or ePub. A document too long for one JPEG image is refused; export it as PDF. **Edit → Copy as** copies plain text, rich text, Markdown or HTML.
+- Press Space on a Markdown file in Finder for a rendered preview. It fills the Quick Look window, so widen the window to see more. A large file shows its first 150 KB.
 - Links to other Markdown files open in mlisb. Anything that would leave the app asks first.
 - **Help → Third-Party Notices** lists the software mlisb includes, with each license.
 - The project, its source and its issue tracker: [mlisb on GitHub](https://github.com/favoretti/mlisb).

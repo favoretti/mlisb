@@ -141,6 +141,7 @@ It adds one hook, keeps everything else in the file and saves the old file next 
   update. A tab in the background loads its document when you first switch to it.
 - **Export** to HTML, PDF, JPEG and ePub. **Copy as** plain text, rich text, Markdown or HTML.
 - **Quick Look.** Press Space on a Markdown file in Finder for a rendered preview that fills the window.
+  A large file shows its first 150 KB.
 - **Careful with links.** A link to another Markdown file opens in the app. Anything that would
   leave the app asks first.
 - **Help → mlisb Help** opens a built-in guide, itself a Markdown document with live diagrams.
