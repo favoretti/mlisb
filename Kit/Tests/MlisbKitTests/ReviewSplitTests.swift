@@ -135,9 +135,12 @@ struct ReviewSplitTests {
         let (old, new) = (oldParagraphs.map { $0.joined(separator: " ") + "\n" }.joined(), newLines.joined())
         let c = TextDiff.changes(from: old, to: new, limits: TextDiff.Limits(budget: 100_000))
         Invariant.diff(c, old: old, new: new, "paragraphs")
-        #expect(c.filter { $0.kind == .added }.count == 10 && !c.contains { $0.kind == .removed })
-        #expect(c.filter { $0.kind == .modified }.flatMap { words($0, new) }.filter { $0 == "CHANGED" }.count == 60)
-        #expect(c.filter { $0.kind == .modified }.flatMap(\.wordRanges).count == 60)
+        let modified = c.filter { $0.kind == .modified }
+        let changedWords: [String] = modified.flatMap { words($0, new) }
+        #expect(c.filter { $0.kind == .added }.count == 10)
+        #expect(!c.contains { $0.kind == .removed })
+        #expect(changedWords.filter { $0 == "CHANGED" }.count == 60)
+        #expect(modified.flatMap(\.wordRanges).count == 60)
     }
 
     @Test func typingAtTheBorderOfTwoChangesJoinsOne() {
