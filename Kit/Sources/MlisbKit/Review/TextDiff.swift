@@ -45,13 +45,13 @@ public enum TextDiff {
         while p < x.count, p < y.count, x[p] == y[p] { p += 1 }
         var q = 0
         while q < x.count - p, q < y.count - p, x[x.count - 1 - q] == y[y.count - 1 - q] { q += 1 }
-        let ma = Array(x[p..<x.count - q]), mb = Array(y[p..<y.count - q])
-        let matches = (ma.isEmpty || mb.isEmpty) ? [] : myers(ma, mb, cap: limits.edits) ?? []
+        var script = Script(a: x, b: y, ids: ids.count, cap: limits.edits)
+        script.diff(p..<x.count - q, p..<y.count - q)
 
         var hunks: [Hunk] = []
-        var ai = 0, bi = 0
-        for (i, j) in matches + [(ma.count, mb.count)] {
-            if i > ai || j > bi { hunks.append(Hunk(a: p + ai..<p + i, b: p + bi..<p + j)) }
+        var ai = p, bi = p
+        for (i, j) in script.matches + [(x.count - q, y.count - q)] {
+            if i > ai || j > bi { hunks.append(Hunk(a: ai..<i, b: bi..<j)) }
             ai = i + 1
             bi = j + 1
         }
@@ -74,7 +74,8 @@ public enum TextDiff {
         var v = [Int](repeating: 0, count: 2 * maxD + 3)
         var trace: [[Int]] = []
         for d in 0...maxD {
-            trace.append(v)
+            // Only the diagonals a round can reach: half the memory of whole rows.
+            trace.append(Array(v[off - d - 1...off + d + 1]))
             for k in stride(from: -d, through: d, by: 2) {
                 var x = (k == -d || (k != d && v[off + k - 1] < v[off + k + 1])) ? v[off + k + 1] : v[off + k - 1] + 1
                 var y = x - k
@@ -85,9 +86,9 @@ public enum TextDiff {
                     x = n
                     y = m
                     for dd in stride(from: d, through: 0, by: -1) {
-                        let pv = trace[dd], pk0 = x - y
-                        let pk = (pk0 == -dd || (pk0 != dd && pv[off + pk0 - 1] < pv[off + pk0 + 1])) ? pk0 + 1 : pk0 - 1
-                        let px = pv[off + pk], py = px - pk
+                        let pv = trace[dd], pk0 = x - y, mid = dd + 1
+                        let pk = (pk0 == -dd || (pk0 != dd && pv[mid + pk0 - 1] < pv[mid + pk0 + 1])) ? pk0 + 1 : pk0 - 1
+                        let px = pv[mid + pk], py = px - pk
                         while x > px && y > py { x -= 1; y -= 1; out.append((x, y)) }
                         x = px
                         y = py
@@ -97,6 +98,86 @@ public enum TextDiff {
             }
         }
         return nil
+    }
+}
+
+/// The lines two texts have in common, in order: what an edit script keeps.
+private struct Script {
+    let a: [Int]
+    let b: [Int]
+    let cap: Int
+    var matches: [(Int, Int)] = []
+    // Per line id, for the ranges being anchored; zeroed again after each use.
+    private var inA: [Int32]
+    private var inB: [Int32]
+    private var whereInB: [Int]
+
+    init(a: [Int], b: [Int], ids: Int, cap: Int) {
+        (self.a, self.b, self.cap) = (a, b, cap)
+        inA = [Int32](repeating: 0, count: ids)
+        inB = inA
+        whereInB = [Int](repeating: 0, count: ids)
+    }
+
+    /// A minimal script where one is found within `cap` edits. Otherwise the lines that occur once on
+    /// each side, in their longest common order, are kept and the ranges between them diffed in turn.
+    mutating func diff(_ ar: Range<Int>, _ br: Range<Int>) {
+        var (a0, a1, b0, b1) = (ar.lowerBound, ar.upperBound, br.lowerBound, br.upperBound)
+        while a0 < a1, b0 < b1, a[a0] == b[b0] {
+            matches.append((a0, b0))
+            a0 += 1
+            b0 += 1
+        }
+        while a0 < a1, b0 < b1, a[a1 - 1] == b[b1 - 1] {
+            a1 -= 1
+            b1 -= 1
+        }
+        if a0 < a1, b0 < b1 {
+            // More lines on one side than edits allowed: the search can only fail.
+            if abs((a1 - a0) - (b1 - b0)) <= cap, let m = TextDiff.myers(Array(a[a0..<a1]), Array(b[b0..<b1]), cap: cap) {
+                matches += m.map { (a0 + $0.0, b0 + $0.1) }
+            } else {
+                var (i0, j0) = (a0, b0)
+                for (i, j) in anchors(a0..<a1, b0..<b1) {
+                    diff(i0..<i, j0..<j)
+                    matches.append((i, j))
+                    (i0, j0) = (i + 1, j + 1)
+                }
+                if i0 > a0 { diff(i0..<a1, j0..<b1) }
+            }
+        }
+        for k in 0..<ar.upperBound - a1 { matches.append((a1 + k, b1 + k)) }
+    }
+
+    /// Lines occurring exactly once in each range, as the longest run of them that is in the same order in both.
+    private mutating func anchors(_ ar: Range<Int>, _ br: Range<Int>) -> [(Int, Int)] {
+        for i in ar { inA[a[i]] += 1 }
+        for j in br {
+            inB[b[j]] += 1
+            whereInB[b[j]] = j
+        }
+        // Patience sorting: tails[k] is the candidate ending the best run of length k + 1.
+        var candidates: [(i: Int, j: Int, previous: Int)] = []
+        var tails: [Int] = []
+        for i in ar where inA[a[i]] == 1 && inB[a[i]] == 1 {
+            let j = whereInB[a[i]]
+            var (lo, hi) = (0, tails.count)
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if candidates[tails[mid]].j < j { lo = mid + 1 } else { hi = mid }
+            }
+            candidates.append((i, j, lo > 0 ? tails[lo - 1] : -1))
+            if lo == tails.count { tails.append(candidates.count - 1) } else { tails[lo] = candidates.count - 1 }
+        }
+        for i in ar { inA[a[i]] = 0 }
+        for j in br { inB[b[j]] = 0 }
+        var out: [(Int, Int)] = []
+        var c = tails.last ?? -1
+        while c >= 0 {
+            out.append((candidates[c].i, candidates[c].j))
+            c = candidates[c].previous
+        }
+        return out.reversed()
     }
 }
 
