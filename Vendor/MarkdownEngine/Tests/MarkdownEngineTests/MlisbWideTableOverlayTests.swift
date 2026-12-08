@@ -57,11 +57,11 @@ struct MlisbWideTableOverlayTests {
 
         func close() { window.orderOut(nil) }
 
-        func scroll(to y: CGFloat) {
+        func scroll(to y: CGFloat, settling seconds: TimeInterval = 0.05) {
             let clip = scrollView.contentView
             clip.scroll(to: NSPoint(x: 0, y: y))
             scrollView.reflectScrolledClipView(clip)
-            MlisbWideTableOverlayTests.drain()
+            MlisbWideTableOverlayTests.drain(seconds)
         }
 
         var maxScrollY: CGFloat {
@@ -198,9 +198,10 @@ struct MlisbWideTableOverlayTests {
 
     @Test("Overlays stay on their tables while scrolling back up through text laid out anew")
     func overlaysStayOnTheirTablesScrollingUp() throws {
-        let stage = try stage(Self.document(tables: 40))
+        let stage = try stage(Self.document(tables: 160))
         defer { stage.close() }
-        // A line more at the top: TextKit lays the text below out again as it is reached.
+        // A line more at the top: from here down TextKit only estimates the heights, and moves
+        // the lines as it lays them out while they scroll into view.
         stage.textView.insertText("\n", replacementRange: NSRange(location: 0, length: 0))
         Self.drain()
         stage.scroll(to: stage.maxScrollY)
@@ -208,12 +209,12 @@ struct MlisbWideTableOverlayTests {
         var y = stage.maxScrollY
         var sawOverlays = 0
         while y > 0 {
-            y = max(0, y - 130)
-            stage.scroll(to: min(y, stage.maxScrollY))
+            y = max(0, y - 310)
+            stage.scroll(to: min(y, stage.maxScrollY), settling: 0.02)
             stage.expectOverlaysSitOnTheirTables()
             sawOverlays += stage.textView.wideTableOverlays.count
         }
-        #expect(sawOverlays > 40)
+        #expect(sawOverlays > 160)
         stage.expectOverlaysMatchViewport()
     }
 

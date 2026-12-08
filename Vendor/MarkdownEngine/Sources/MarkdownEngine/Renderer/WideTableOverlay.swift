@@ -95,6 +95,14 @@ final class WideTableOverlay: NSScrollView {
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
+    /// mlisb: after an edit TextKit only estimates the heights below it, and moves lines as it
+    /// lays them out for real, in the text view's layout pass. This runs right after, so the
+    /// overlay follows its table's line in the same frame.
+    override func layout() {
+        super.layout()
+        ownerTextView?.alignWideTableOverlay(self)
+    }
+
     /// Clamp vertical scroll to 0 on every layout — kills sub-pixel wobble.
     override func tile() {
         super.tile()
@@ -255,6 +263,7 @@ extension NativeTextView {
             updateWideTableOverlays()
             return
         }
+        realignWideTableOverlaysAfterLayout()
         if pendingWideTableOverlayUpdate {
             state.restyledRanges?.append(contentsOf: paragraphs)
         } else {
@@ -354,8 +363,34 @@ extension NativeTextView {
         }
     }
 
+    /// mlisb: has each overlay check its place in the coming layout pass (`WideTableOverlay.layout`).
+    private func realignWideTableOverlaysAfterLayout() {
+        for (_, overlay) in wideTableOverlays { overlay.needsLayout = true }
+    }
+
+    /// mlisb: puts `overlay` on the line its anchor is laid out at now. Only the vertical
+    /// position: the rest changes with a width or a restyle, which the reconcile handles.
+    func alignWideTableOverlay(_ overlay: WideTableOverlay) {
+        guard let storage = textStorage, let bridge = layoutBridge,
+              let container = bridge.firstTextContainer, let host = overlay.superview else { return }
+        let location = overlay.anchorTextLocation
+        guard location >= 0, location < storage.length,
+              storage.attribute(.scrollableBlockSourceID, at: location, effectiveRange: nil) as? Int
+                == overlay.sourceID else { return }
+        let anchorRect = bridge.boundingRect(
+            forCharacterRange: NSRange(location: location, length: 1), in: container
+        )
+        guard !anchorRect.isEmpty else { return }
+        let y = convert(NSPoint(x: 0, y: textContainerOrigin.y + anchorRect.minY), to: host).y
+        guard abs(overlay.frame.minY - y) > 0.01 else { return }
+        host.setNeedsDisplay(overlay.frame)
+        overlay.setFrameOrigin(NSPoint(x: overlay.frame.minX, y: y))
+        host.setNeedsDisplay(overlay.frame)
+    }
+
     private func wideTableViewportDidChange() {
         guard let viewport = wideTableViewport, viewport.height > 0 else { return }
+        realignWideTableOverlaysAfterLayout()
         let band = wideTableOverlayState.reconciledBand
         // Half a viewport of overlays is still ahead in both directions: nothing to do.
         if !band.isNull,
@@ -528,6 +563,8 @@ extension NativeTextView {
         }
 
         removeWideTableOverlays(keeping: seenSourceIDs, from: host)
+        // mlisb: the layout pass that follows may still move the lines.
+        realignWideTableOverlaysAfterLayout()
     }
 
     /// mlisb: a table drawn by its layout fragment keeps a bitmap just as one in an overlay
