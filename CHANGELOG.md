@@ -6,6 +6,37 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-08
+
+### Changed
+
+- The Table of Contents and Problems panel opens and closes in one step, without the slide. In
+  documents with tables the slide stuttered at three to five frames.
+- A code block is syntax-coloured only when its fence names a language. A block without one used to
+  be guessed, which took about a second for a 200-line block.
+- Find highlights the 2,000 matches around the current one. The count and Next/Previous still cover
+  every match.
+- While you drag a window's edge, tables keep their size and redraw when you let go.
+- The Contents list follows your typing after half a second instead of on every keystroke.
+
+### Fixed
+
+- Closed tabs and files you had moved on from in a folder stayed in memory until you quit, with
+  their layout and table images; after a day of use that could be gigabytes. They are released now.
+- History cleanup at launch could drop a version saved while it ran, or forget which changes you
+  had reviewed. It is also much faster for files with many versions.
+- A file an agent writes in several pieces reloads once, when the write has finished. Before, each
+  piece reloaded the document and was kept as a version in its history.
+- Find in a large document no longer hangs: a one-letter search in a 300 KB file took 44 seconds.
+- Typing a code block's language, a footnote's text, or in a paragraph that mentions a tag such as
+  `<pre>` or `Array<Payload>` no longer restyles the whole document on every keystroke, and typing
+  in a very long paragraph no longer re-parses it.
+- Typing is lighter while the Table of Contents panel is closed; it was kept up to date unseen.
+- Opening or closing the panel no longer resizes the editors of other tabs.
+- A diagram that finishes rendering no longer restyles every other open document.
+- Windows that are hidden or minimised no longer wake the app four times a second.
+- The agent hook (`mlisb notify`) returns at once for edits to files that are not Markdown.
+
 ## [0.1.19] - 2026-12-06
 
 ### Fixed
@@ -234,7 +265,8 @@ First release.
 - Settings for text size and line width.
 - Automatic updates, a Homebrew cask, and third-party license notices in the About window.
 
-[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.19...HEAD
+[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.20...HEAD
+[0.1.20]: https://github.com/favoretti/mlisb/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/favoretti/mlisb/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/favoretti/mlisb/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/favoretti/mlisb/compare/v0.1.16...v0.1.17

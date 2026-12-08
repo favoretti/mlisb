@@ -27,7 +27,7 @@ you -> mlisb: open a file
 mlisb -> you: rendered
 ```
 
-Math goes between dollar signs, like $e^{i\pi} + 1 = 0$, and code blocks are highlighted:
+Math goes between dollar signs, like $e^{i\pi} + 1 = 0$, and a code block that names its language is highlighted:
 
 ```swift
 print("Markdown like it should be")

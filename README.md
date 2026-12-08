@@ -55,7 +55,7 @@ Applications. The app keeps itself up to date after that. What changed in each v
 ## Diagrams, math and code, in place
 
 A `mermaid` or `d2` code block draws as a diagram right in the text. `$…$` and `$$…$$` render as
-math, and code blocks are highlighted. There is nothing to install and nothing leaves your Mac: no
+math, and a code block that names its language is highlighted. There is nothing to install and nothing leaves your Mac: no
 `d2` binary, no Node, no online renderer.
 
 Put the cursor in a diagram to edit its source; move out and it redraws. If the source has a
