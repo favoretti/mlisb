@@ -74,6 +74,23 @@ struct TextDiffTests {
         #expect(e[0].range == nsr(3, 2))
     }
 
+    /// Common leading and trailing bytes are skipped before anything is decoded.
+    @Test func commonBytesEndingInsideACharacterOrLineEnding() {
+        // é/è, 😀/😁 and é/ĩ share their first or last bytes.
+        #expect(TextDiff.changes(from: "é😀\nxé\nz\n", to: "é😀\nxè\nz\n")
+            == [TextChange(kind: .modified, range: nsr(4, 3), wordRanges: [nsr(4, 2)], oldText: "xé\n")])
+        #expect(TextDiff.changes(from: "a\n😀\n", to: "a\n😁\n")[0].range == nsr(2, 3))
+        #expect(TextDiff.changes(from: "a\nxé", to: "a\nxĩ") == [TextChange(kind: .modified, range: nsr(2, 2), wordRanges: [], oldText: "xé")])
+        #expect(TextDiff.changes(from: "a\r\nb\r\n", to: "a\r\nb\n")
+            == [TextChange(kind: .modified, range: nsr(3, 2), wordRanges: [], oldText: "b\r\n")])
+        #expect(TextDiff.changes(from: "a\r\nb\n", to: "a\r\nb\r\n")[0].wordRanges == [nsr(4, 1)])
+        #expect(TextDiff.changes(from: "ab\n", to: "b\n")[0].oldText == "ab\n")
+        // Canonically equal, but not the same text.
+        #expect(TextDiff.changes(from: "caf\u{E9}\n", to: "cafe\u{301}\n").count == 1)
+        let bridged = NSString(string: "a\nb\n") as String
+        #expect(TextDiff.changes(from: bridged, to: NSString(string: "a\nB\n") as String).map(\.range) == [nsr(2, 2)])
+    }
+
     @Test func randomOutputSortedAndDisjoint() {
         var rng = SeededRNG(state: 7)
         for _ in 0..<200 {

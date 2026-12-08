@@ -119,6 +119,27 @@ struct ReviewSplitTests {
         }
     }
 
+    /// No word is rare here, and the lines are too long to compare all with all: neighbouring words pair them.
+    @Test func largeHunksOfCommonWordsArePairedThroughNeighbouringWords() {
+        var rng = SeededRNG(state: 8)
+        let vocabulary = (0..<60).map { "word\($0)" }
+        func paragraph() -> [String] { (0..<120).map { _ in vocabulary.randomElement(using: &rng)! } }
+        let oldParagraphs = (0..<60).map { _ in paragraph() }
+        var newLines: [String] = []
+        for (i, p) in oldParagraphs.enumerated() {
+            var q = p
+            q[40] = "CHANGED"
+            newLines.append(q.joined(separator: " ") + "\n")
+            if i % 6 == 2 { newLines.append(paragraph().joined(separator: " ") + "\n") }
+        }
+        let (old, new) = (oldParagraphs.map { $0.joined(separator: " ") + "\n" }.joined(), newLines.joined())
+        let c = TextDiff.changes(from: old, to: new, limits: TextDiff.Limits(budget: 100_000))
+        Invariant.diff(c, old: old, new: new, "paragraphs")
+        #expect(c.filter { $0.kind == .added }.count == 10 && !c.contains { $0.kind == .removed })
+        #expect(c.filter { $0.kind == .modified }.flatMap { words($0, new) }.filter { $0 == "CHANGED" }.count == 60)
+        #expect(c.filter { $0.kind == .modified }.flatMap(\.wordRanges).count == 60)
+    }
+
     @Test func typingAtTheBorderOfTwoChangesJoinsOne() {
         let old = "a\nthe first line stays mostly here\nb\n"
         let new = "a\nthe first line stays mostly there\nfresh\nb\n"

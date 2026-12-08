@@ -16,9 +16,9 @@ public enum TextDiff {
     struct Limits {
         /// Line or token edits one minimal-script search may need.
         var edits = 1000
-        /// Old × new lines one pairing may compare, and all pairings of a diff together.
+        /// Old × new lines one pairing may compare, and word comparisons all pairings of a diff may make.
         var cells = 250_000
-        var budget = 3_000_000
+        var budget = 40_000_000
         /// Tokens a side past which a modified passage gets no word ranges.
         var tokens = 2000
     }
@@ -28,24 +28,17 @@ public enum TextDiff {
     }
 
     static func changes(from old: String, to new: String, limits: Limits) -> [TextChange] {
-        let a = Array(old.utf16), b = Array(new.utf16)
-        let aStarts = lineStarts(a), bStarts = lineStarts(b)
-        var ids: [ArraySlice<UInt16>: Int] = [:]
-        func lineIDs(_ u: [UInt16], _ s: [Int]) -> [Int] {
-            (0..<s.count - 1).map { i in
-                let key = u[s[i]..<s[i + 1]]
-                if let id = ids[key] { return id }
-                ids[key] = ids.count
-                return ids.count - 1
-            }
-        }
-        let x = lineIDs(a, aStarts), y = lineIDs(b, bStarts)
+        var (old, new) = (old, new)
+        let parts = old.withUTF8 { o in new.withUTF8 { n in differingLines(o, n) } }
+        guard let (a, b, base) = parts else { return [] }
 
+        let aStarts = lineStarts(a), bStarts = lineStarts(b)
+        let (x, y, ids) = lineIDs(a, aStarts, b, bStarts)
         var p = 0
         while p < x.count, p < y.count, x[p] == y[p] { p += 1 }
         var q = 0
         while q < x.count - p, q < y.count - p, x[x.count - 1 - q] == y[y.count - 1 - q] { q += 1 }
-        var script = Script(a: x, b: y, ids: ids.count, cap: limits.edits)
+        var script = Script(a: x, b: y, ids: ids, cap: limits.edits)
         script.diff(p..<x.count - q, p..<y.count - q)
 
         var hunks: [Hunk] = []
@@ -57,8 +50,104 @@ public enum TextDiff {
         }
 
         let splitter = Splitter(old: Side(u: a, starts: aStarts, ids: x), new: Side(u: b, starts: bStarts, ids: y), limits: limits)
-        return splitter.changes(hunks)
+        return splitter.changes(hunks).map { c in
+            TextChange(kind: c.kind, range: NSRange(location: c.range.location + base, length: c.range.length),
+                       wordRanges: c.wordRanges.map { NSRange(location: $0.location + base, length: $0.length) }, oldText: c.oldText)
+        }
     }
+
+    /// The texts between their common leading and trailing lines, as UTF-16, and the UTF-16 length of
+    /// the leading lines. Nil when the texts are the same bytes.
+    private static func differingLines(_ o: UnsafeBufferPointer<UInt8>, _ n: UnsafeBufferPointer<UInt8>)
+        -> (a: [UInt16], b: [UInt16], base: Int)? {
+        let shorter = min(o.count, n.count)
+        var p = 0
+        while p < shorter, o[p] == n[p] { p += 1 }
+        if p == o.count, p == n.count { return nil }
+        // Back to a line start: never inside a character or between CR and LF.
+        while p > 0, o[p - 1] != 10 { p -= 1 }
+        var s = 0
+        while s < shorter - p, o[o.count - 1 - s] == n[n.count - 1 - s] { s += 1 }
+        // The common tail from its first line start on; before that, its line differs further left.
+        var t = o.count - s
+        while t < o.count, o[t] != 10 { t += 1 }
+        s = t < o.count ? o.count - t - 1 : 0
+
+        var base = 0
+        for i in 0..<p { base += (o[i] & 0xC0 == 0x80 ? 0 : 1) + (o[i] >= 0xF0 ? 1 : 0) }
+        return (utf16(o, p..<o.count - s), utf16(n, p..<n.count - s), base)
+    }
+
+    /// Valid UTF-8, as a String's always is, to UTF-16. `Array(string.utf16)` takes several times as long.
+    private static func utf16(_ u: UnsafeBufferPointer<UInt8>, _ range: Range<Int>) -> [UInt16] {
+        [UInt16](unsafeUninitializedCapacity: range.count) { out, count in
+            var i = range.lowerBound, k = 0
+            while i < range.upperBound {
+                let c = UInt32(u[i])
+                if c < 0x80 {
+                    out[k] = UInt16(c)
+                    i += 1
+                } else if c < 0xE0 {
+                    out[k] = UInt16((c & 0x1F) << 6 | UInt32(u[i + 1] & 0x3F))
+                    i += 2
+                } else if c < 0xF0 {
+                    out[k] = UInt16((c & 0x0F) << 12 | UInt32(u[i + 1] & 0x3F) << 6 | UInt32(u[i + 2] & 0x3F))
+                    i += 3
+                } else {
+                    let v = ((c & 0x07) << 18 | UInt32(u[i + 1] & 0x3F) << 12 | UInt32(u[i + 2] & 0x3F) << 6 | UInt32(u[i + 3] & 0x3F)) - 0x10000
+                    out[k] = UInt16(0xD800 + (v >> 10))
+                    k += 1
+                    out[k] = UInt16(0xDC00 + (v & 0x3FF))
+                    i += 4
+                }
+                k += 1
+            }
+            count = k
+        }
+    }
+
+    /// A number per line, equal for equal lines, and how many numbers there are.
+    private static func lineIDs(_ a: [UInt16], _ aStarts: [Int], _ b: [UInt16], _ bStarts: [Int]) -> (x: [Int], y: [Int], count: Int) {
+        a.withUnsafeBufferPointer { a in
+            b.withUnsafeBufferPointer { b in
+                let lines = aStarts.count + bStarts.count
+                var size = 16
+                while size < 2 * lines { size *= 2 }
+                // Open addressing: a slot holds the id of the line that claimed it, or -1.
+                var slots = [Int32](repeating: -1, count: size)
+                var known: [(hash: UInt64, text: UnsafeBufferPointer<UInt16>)] = []
+                known.reserveCapacity(lines)
+                func ids(_ u: UnsafeBufferPointer<UInt16>, _ starts: [Int]) -> [Int] {
+                    var out = [Int](repeating: 0, count: starts.count - 1)
+                    for l in 0..<starts.count - 1 {
+                        let text = UnsafeBufferPointer(rebasing: u[starts[l]..<starts[l + 1]])
+                        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+                        for c in text { hash = (hash ^ UInt64(c)) &* 0x100_0000_01B3 }
+                        var slot = Int(truncatingIfNeeded: hash ^ (hash >> 32)) & (size - 1)
+                        while true {
+                            let id = Int(slots[slot])
+                            if id < 0 {
+                                slots[slot] = Int32(known.count)
+                                out[l] = known.count
+                                known.append((hash, text))
+                                break
+                            }
+                            if known[id].hash == hash, known[id].text.count == text.count,
+                               memcmp(known[id].text.baseAddress, text.baseAddress, 2 * text.count) == 0 {
+                                out[l] = id
+                                break
+                            }
+                            slot = (slot + 1) & (size - 1)
+                        }
+                    }
+                    return out
+                }
+                let x = ids(a, aStarts), y = ids(b, bStarts)
+                return (x, y, known.count)
+            }
+        }
+    }
+
 
     /// Offsets where each line starts (terminator attached to its line), plus the end offset.
     private static func lineStarts(_ u: [UInt16]) -> [Int] {
@@ -71,33 +160,40 @@ public enum TextDiff {
     /// Matched index pairs (in a, in b) of a minimal edit script, or nil if it needs more than `cap` edits.
     fileprivate static func myers(_ a: [Int], _ b: [Int], cap: Int) -> [(Int, Int)]? {
         let n = a.count, m = b.count, maxD = min(n + m, cap), off = maxD + 1
-        var v = [Int](repeating: 0, count: 2 * maxD + 3)
-        var trace: [[Int]] = []
-        for d in 0...maxD {
-            // Only the diagonals a round can reach: half the memory of whole rows.
-            trace.append(Array(v[off - d - 1...off + d + 1]))
-            for k in stride(from: -d, through: d, by: 2) {
-                var x = (k == -d || (k != d && v[off + k - 1] < v[off + k + 1])) ? v[off + k + 1] : v[off + k - 1] + 1
-                var y = x - k
-                while x < n, y < m, a[x] == b[y] { x += 1; y += 1 }
-                v[off + k] = x
-                if x >= n && y >= m {
-                    var out: [(Int, Int)] = []
-                    x = n
-                    y = m
-                    for dd in stride(from: d, through: 0, by: -1) {
-                        let pv = trace[dd], pk0 = x - y, mid = dd + 1
-                        let pk = (pk0 == -dd || (pk0 != dd && pv[mid + pk0 - 1] < pv[mid + pk0 + 1])) ? pk0 + 1 : pk0 - 1
-                        let px = pv[mid + pk], py = px - pk
-                        while x > px && y > py { x -= 1; y -= 1; out.append((x, y)) }
-                        x = px
-                        y = py
+        let v = UnsafeMutableBufferPointer<Int>.allocate(capacity: 2 * maxD + 3)
+        v.initialize(repeating: 0)
+        defer { v.deallocate() }
+        // Round d's row is the 2d + 3 diagonals it can reach, at d * (d + 2): half the memory of whole
+        // rows, in one allocation.
+        var trace: [Int] = []
+        return a.withUnsafeBufferPointer { a in
+            b.withUnsafeBufferPointer { b in
+                for d in 0...maxD {
+                    trace.append(contentsOf: UnsafeMutableBufferPointer(rebasing: v[off - d - 1...off + d + 1]))
+                    for k in stride(from: -d, through: d, by: 2) {
+                        var x = (k == -d || (k != d && v[off + k - 1] < v[off + k + 1])) ? v[off + k + 1] : v[off + k - 1] + 1
+                        var y = x - k
+                        while x < n, y < m, a[x] == b[y] { x += 1; y += 1 }
+                        v[off + k] = x
+                        if x >= n && y >= m {
+                            var out: [(Int, Int)] = []
+                            x = n
+                            y = m
+                            for dd in stride(from: d, through: 0, by: -1) {
+                                let pk0 = x - y, mid = dd * (dd + 2) + dd + 1
+                                let pk = (pk0 == -dd || (pk0 != dd && trace[mid + pk0 - 1] < trace[mid + pk0 + 1])) ? pk0 + 1 : pk0 - 1
+                                let px = trace[mid + pk], py = px - pk
+                                while x > px && y > py { x -= 1; y -= 1; out.append((x, y)) }
+                                x = px
+                                y = py
+                            }
+                            return Array(out.reversed())
+                        }
                     }
-                    return Array(out.reversed())
                 }
+                return nil
             }
         }
-        return nil
     }
 }
 
@@ -197,41 +293,55 @@ private struct Side {
 
 /// Words (runs of letters, digits, marks and `_`) and single other characters, as code-unit ranges.
 private struct Tokens {
-    var start: [Int] = []
-    var length: [Int] = []
     /// FNV-1a of the token's code units; stands in for the token when comparing.
     var hash: [Int] = []
-    var isWord: [Bool] = []
-    var count: Int { start.count }
+    var ranges: [NSRange] = []
+    var count: Int { hash.count }
 
     init(_ u: [UInt16], _ range: Range<Int>) {
-        var i = range.lowerBound, inWord = false
+        hash.reserveCapacity(range.count / 2 + 1)
+        ranges.reserveCapacity(range.count / 2 + 1)
+        Self.scan(u, range) { at, n, hash, _ in
+            self.hash.append(hash)
+            ranges.append(NSRange(location: at, length: n))
+        }
+    }
+
+    static func hasWord(_ u: [UInt16], _ range: Range<Int>) -> Bool {
+        var found = false
+        scan(u, range) { _, _, _, word in found = found || word }
+        return found
+    }
+
+    /// Calls `token` with each token's start, length, hash and whether it is a word.
+    @inline(__always)
+    static func scan(_ u: [UInt16], _ range: Range<Int>, _ token: (Int, Int, Int, Bool) -> Void) {
+        let seed = Int(bitPattern: 0xCBF2_9CE4_8422_2325), prime = 0x100_0000_01B3
+        var i = range.lowerBound, from = i, hash = seed, inWord = false
         while i < range.upperBound {
             let c = u[i]
             var n = 1, word: Bool
             if c < 0x80 {
                 word = (c >= 0x61 && c <= 0x7A) || (c >= 0x41 && c <= 0x5A) || (c >= 0x30 && c <= 0x39) || c == 0x5F
+            } else if UTF16.isLeadSurrogate(c), i + 1 < range.upperBound, UTF16.isTrailSurrogate(u[i + 1]) {
+                n = 2
+                word = Unicode.Scalar(0x10000 + ((UInt32(c) - 0xD800) << 10) + (UInt32(u[i + 1]) - 0xDC00)).map(isWord) ?? false
             } else {
-                var value = UInt32(c)
-                if UTF16.isLeadSurrogate(c), i + 1 < range.upperBound, UTF16.isTrailSurrogate(u[i + 1]) {
-                    value = 0x10000 + ((value - 0xD800) << 10) + (UInt32(u[i + 1]) - 0xDC00)
-                    n = 2
-                }
-                word = Unicode.Scalar(value).map(Self.isWord) ?? false
+                word = wordInBMP[Int(c)]
             }
-            if !(word && inWord) {
-                start.append(i)
-                length.append(0)
-                hash.append(Int(bitPattern: 0xCBF2_9CE4_8422_2325))
-                isWord.append(word)
+            if !(word && inWord), i > from {
+                token(from, i - from, hash, inWord)
+                (from, hash) = (i, seed)
             }
-            let last = start.count - 1
-            length[last] += n
-            for k in 0..<n { hash[last] = (hash[last] ^ Int(u[i + k])) &* 0x100_0000_01B3 }
+            for k in 0..<n { hash = (hash ^ Int(u[i + k])) &* prime }
             inWord = word
             i += n
         }
+        if i > from { token(from, i - from, hash, inWord) }
     }
+
+    // Looking a character's properties up takes far longer than everything else done per character.
+    private static let wordInBMP: [Bool] = (0...0xFFFF).map { Unicode.Scalar(UInt32($0)).map(isWord) ?? false }
 
     private static func isWord(_ s: Unicode.Scalar) -> Bool {
         if s.properties.isAlphabetic || s.properties.numericType != nil { return true }
@@ -280,7 +390,7 @@ private final class Splitter {
     }
 
     private func hasWord(_ side: Side, _ line: Int) -> Bool {
-        Tokens(side.u, side.units(line..<line + 1)).isWord.contains(true)
+        Tokens.hasWord(side.u, side.units(line..<line + 1))
     }
 
     // MARK: Pieces
@@ -335,15 +445,19 @@ private final class Splitter {
         var totals: [Int32] = []
 
         init(_ side: Side, _ lines: Range<Int>) {
+            var words: [(key: Int, weight: Int32)] = []
             for l in lines {
-                let t = Tokens(side.u, side.units(l..<l + 1))
-                let words = t.hash.indices.filter { t.isWord[$0] }.sorted { t.hash[$0] < t.hash[$1] }
-                var total: Int32 = 0
-                for i in words {
-                    keys.append(t.hash[i])
+                words.removeAll(keepingCapacity: true)
+                Tokens.scan(side.u, side.units(l..<l + 1)) { _, n, hash, word in
                     // Capped, so one long identifier doesn't make two lines alike.
-                    weights.append(Int32(min(t.length[i], 6)))
-                    total += weights.last!
+                    if word { words.append((hash, Int32(min(n, 6)))) }
+                }
+                words.sort { $0.key < $1.key }
+                var total: Int32 = 0
+                for w in words {
+                    keys.append(w.key)
+                    weights.append(w.weight)
+                    total += w.weight
                 }
                 offsets.append(keys.count)
                 totals.append(total)
@@ -381,12 +495,19 @@ private final class Splitter {
             return Self.similarity(x, i, y, j)
         }
         var out: [(Int, Int)] = []
-        if h.a.count * h.b.count <= limits.cells {
-            dense(0..<h.a.count, 0..<h.b.count, score, &out)
-        } else {
+        // Every line with every line, if that fits the limits: a comparison walks the words of both lines.
+        func dense(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+            let cost = b.count * (x.offsets[a.upperBound] - x.offsets[a.lowerBound] + a.count)
+                + a.count * (y.offsets[b.upperBound] - y.offsets[b.lowerBound])
+            guard !a.isEmpty, !b.isEmpty, a.count * b.count <= limits.cells, cost <= limits.budget else { return false }
+            limits.budget -= cost
+            pair(a, b, score, &out)
+            return true
+        }
+        if !dense(0..<h.a.count, 0..<h.b.count) {
             var (ai, bi) = (0, 0)
-            for (i, j) in anchors(x, y, score) + [(h.a.count, h.b.count)] {
-                if (i - ai) * (j - bi) <= limits.cells { dense(ai..<i, bi..<j, score, &out) }
+            for (i, j) in anchors(h, shingles: 2 * x.keys.count, score) + [(h.a.count, h.b.count)] {
+                _ = dense(ai..<i, bi..<j)
                 if i < h.a.count { out.append((i, j)) }
                 ai = i + 1
                 bi = j + 1
@@ -396,10 +517,8 @@ private final class Splitter {
     }
 
     /// Weighted longest common subsequence over every old × new line.
-    private func dense(_ a: Range<Int>, _ b: Range<Int>, _ score: (Int, Int) -> Int32, _ out: inout [(Int, Int)]) {
+    private func pair(_ a: Range<Int>, _ b: Range<Int>, _ score: (Int, Int) -> Int32, _ out: inout [(Int, Int)]) {
         let n = a.count, m = b.count
-        guard n > 0, m > 0, n * m <= limits.budget else { return }
-        limits.budget -= n * m
         // best[i][j]: the heaviest pairing of the lines from i and from j on. Built from the end and
         // read from the start, so that among equally good pairings a line pairs as early as it can.
         let w = m + 1
@@ -426,56 +545,105 @@ private final class Splitter {
         }
     }
 
+    /// A line's words and pairs of neighbouring words: what two versions of a line tend to share
+    /// and unrelated lines don't.
+    private func shingles(_ side: Side, _ line: Int, _ shingle: (Int) -> Void) {
+        var previous: Int?
+        Tokens.scan(side.u, side.units(line..<line + 1)) { _, _, hash, word in
+            guard word else { return }
+            shingle(hash)
+            if let previous { shingle((previous ^ (hash &* Int(bitPattern: 0x9E37_79B9_7F4A_7C15))) &* 0x100_0000_01B3) }
+            previous = hash
+        }
+    }
+
     /// For hunks too large to compare every line with every line: pairs among the lines that share a
-    /// rare word, in order, most alike in total.
-    private func anchors(_ x: Bags, _ y: Bags, _ score: (Int, Int) -> Int32) -> [(Int, Int)] {
-        let rare = 4
-        var lines: [Int: (a: [Int], b: [Int])] = [:]
-        for i in 0..<x.totals.count {
-            for k in x.offsets[i]..<x.offsets[i + 1] where lines[x.keys[k], default: ([], [])].a.count <= rare {
-                lines[x.keys[k], default: ([], [])].a.append(i)
+    /// rare shingle, in order, most alike in total.
+    private func anchors(_ h: Hunk, shingles most: Int, _ score: (Int, Int) -> Int32) -> [(Int, Int)] {
+        let rare = 4, width = h.b.count
+        var size = 16
+        while size < 2 * most { size *= 2 }
+        // Open addressing on the shingle, which is a hash already. Per shingle: how many lines of
+        // each side have it, and the first `rare` of them.
+        var table = [Int32](repeating: -1, count: size)
+        var known: [Int] = []
+        var counts: [(a: Int, b: Int)] = []
+        var linesA: [Int32] = []
+        func slot(_ shingle: Int, add: Bool) -> Int {
+            var at = (shingle ^ (shingle >> 32)) & (size - 1)
+            while table[at] >= 0 {
+                if known[Int(table[at])] == shingle { return Int(table[at]) }
+                at = (at + 1) & (size - 1)
+            }
+            guard add else { return -1 }
+            table[at] = Int32(known.count)
+            known.append(shingle)
+            counts.append((0, 0))
+            linesA.append(contentsOf: repeatElement(0, count: rare))
+            return known.count - 1
+        }
+        for i in 0..<h.a.count {
+            shingles(old, h.a.lowerBound + i) {
+                let s = slot($0, add: true)
+                if counts[s].a < rare { linesA[s * rare + counts[s].a] = Int32(i) }
+                counts[s].a += 1
             }
         }
-        for j in 0..<y.totals.count {
-            for k in y.offsets[j]..<y.offsets[j + 1] where lines[y.keys[k]] != nil && lines[y.keys[k]]!.b.count <= rare {
-                lines[y.keys[k]]!.b.append(j)
+        var linesB = [Int32](repeating: 0, count: linesA.count)
+        for j in 0..<width {
+            shingles(new, h.b.lowerBound + j) {
+                let s = slot($0, add: false)
+                guard s >= 0 else { return }
+                if counts[s].b < rare { linesB[s * rare + counts[s].b] = Int32(j) }
+                counts[s].b += 1
             }
         }
-        let width = y.totals.count
-        var candidates = Set<Int>()
-        for (_, l) in lines where l.a.count <= rare && l.b.count <= rare {
-            for i in l.a { for j in l.b { candidates.insert(i * width + j) } }
+        var candidates: [Int] = []
+        for (s, c) in counts.enumerated() where c.a <= rare && c.b <= rare {
+            for p in 0..<c.a { for q in 0..<c.b { candidates.append(Int(linesA[s * rare + p]) * width + Int(linesB[s * rare + q])) } }
         }
-        // By old line, then new line descending: a tree update can't then feed a pair on the same old line.
-        let scored = candidates.map { (i: $0 / width, j: $0 % width) }
-            .map { (i: $0.i, j: $0.j, s: Int(score($0.i, $0.j))) }.filter { $0.s > 0 }
-            .sorted { $0.i != $1.i ? $0.i < $1.i : $0.j > $1.j }
+        candidates.sort()
+        var scored: [(i: Int, j: Int, s: Int)] = []
+        for (n, c) in candidates.enumerated() where n == 0 || candidates[n - 1] != c {
+            let s = Int(score(c / width, c % width))
+            if s > 0 { scored.append((c / width, c % width, s)) }
+        }
 
         // Heaviest chain increasing in both: a Fenwick tree over new lines holds the best chain ending before each.
         var tree = [(total: Int, pair: Int)](repeating: (0, -1), count: width + 1)
         var previous = [Int](repeating: -1, count: scored.count)
+        var totals = [Int](repeating: 0, count: scored.count)
         var top = (total: 0, pair: -1)
-        for (p, c) in scored.enumerated() {
-            var before = (total: 0, pair: -1)
-            var k = c.j
-            while k > 0 {
-                if tree[k].total > before.total { before = tree[k] }
-                k -= k & -k
+        var p = 0
+        while p < scored.count {
+            // All pairs of one old line look the tree up before any of them enters it.
+            var e = p
+            while e < scored.count, scored[e].i == scored[p].i { e += 1 }
+            for c in p..<e {
+                var before = (total: 0, pair: -1)
+                var k = scored[c].j
+                while k > 0 {
+                    if tree[k].total > before.total { before = tree[k] }
+                    k -= k & -k
+                }
+                previous[c] = before.pair
+                totals[c] = before.total + scored[c].s
+                if totals[c] > top.total { top = (totals[c], c) }
             }
-            previous[p] = before.pair
-            let here = (total: before.total + c.s, pair: p)
-            if here.total > top.total { top = here }
-            k = c.j + 1
-            while k <= width {
-                if here.total > tree[k].total { tree[k] = here }
-                k += k & -k
+            for c in p..<e {
+                var k = scored[c].j + 1
+                while k <= width {
+                    if totals[c] > tree[k].total { tree[k] = (totals[c], c) }
+                    k += k & -k
+                }
             }
+            p = e
         }
         var out: [(Int, Int)] = []
-        var p = top.pair
-        while p >= 0 {
-            out.append((scored[p].i, scored[p].j))
-            p = previous[p]
+        var c = top.pair
+        while c >= 0 {
+            out.append((scored[c].i, scored[c].j))
+            c = previous[c]
         }
         return out.reversed()
     }
@@ -541,10 +709,10 @@ private final class Splitter {
         var next = 0
         for (_, j) in m + [(0, t.count)] {
             for k in next..<j {
-                if let l = out.last, NSMaxRange(l) == t.start[k] {
-                    out[out.count - 1].length += t.length[k]
+                if let l = out.last, NSMaxRange(l) == t.ranges[k].location {
+                    out[out.count - 1].length += t.ranges[k].length
                 } else {
-                    out.append(NSRange(location: t.start[k], length: t.length[k]))
+                    out.append(t.ranges[k])
                 }
             }
             next = j + 1
