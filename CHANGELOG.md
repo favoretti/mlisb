@@ -6,7 +6,9 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
-## [0.1.21] - 2026-12-08
+## [0.1.22] - 2026-12-08
+
+0.1.21 was tagged but never published; its changes are here.
 
 ### Changed
 
@@ -34,6 +36,8 @@ What changed in each released version of mlisb, newest first. The format follows
 - The scroll bar no longer changes length while you scroll a long document, and the end of the
   document stays reachable after pressing Return near the top.
 - Select All and other very long selections no longer hitch in large documents.
+- The green or amber tint of a changed table covers the table. It was drawn where the table's hidden
+  source text sits, as a band above the table and thin strips beside it.
 - Review marks redraw only for the text on screen; one change covering most of a large file made
   every scroll step slow.
 - Typing in a large file is lighter: tracking what you changed, the review baseline and line
@@ -300,8 +304,8 @@ First release.
 - Settings for text size and line width.
 - Automatic updates, a Homebrew cask, and third-party license notices in the About window.
 
-[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.21...HEAD
-[0.1.21]: https://github.com/favoretti/mlisb/compare/v0.1.20...v0.1.21
+[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.22...HEAD
+[0.1.22]: https://github.com/favoretti/mlisb/compare/v0.1.20...v0.1.22
 [0.1.20]: https://github.com/favoretti/mlisb/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/favoretti/mlisb/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/favoretti/mlisb/compare/v0.1.17...v0.1.18
