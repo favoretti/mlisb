@@ -8,6 +8,7 @@ struct InspectorView: View {
     let document: Document
     let jump: (Heading) -> Void
     @AppStorage("inspectorTab") private var tab = InspectorTab.contents
+    @State private var headings: [Heading] = []
     @State private var issues: [LintIssue] = []
     @State private var computed = false
 
@@ -19,7 +20,7 @@ struct InspectorView: View {
             }
             .pickerStyle(.segmented).labelsHidden().padding(8)
             if tab == .contents {
-                OutlineView(headings: Outline.headings(in: document.text), jump: jump)
+                OutlineView(headings: headings, jump: jump)
             } else if issues.isEmpty {
                 ContentUnavailableView("No problems found", systemImage: "checkmark.circle")
             } else {
@@ -40,9 +41,10 @@ struct InspectorView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .task(id: document.text) {
+            let (text, url) = (document.text, document.url)
             if computed { try? await Task.sleep(for: .milliseconds(500)) }
             guard !Task.isCancelled else { return }
-            let (text, url) = (document.text, document.url)
+            headings = await Task.detached { Outline.headings(in: text) }.value
             issues = await Task.detached { DocumentLint.issues(in: text, fileURL: Self.lintURL(url)) }.value
             computed = true
         }

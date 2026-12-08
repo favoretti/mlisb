@@ -64,9 +64,9 @@ struct WorkspaceView: View {
             } else if !wasShown {
                 Color.clear
             } else if let folder {
-                FolderView(model: folder, nav: nav).id(folder.root)
+                FolderView(model: folder, nav: nav, isShown: tabs.isShown).id(folder.root)
             } else if let document {
-                EditorPane(document: document)
+                EditorPane(document: document, isShown: tabs.isShown)
             } else {
                 ContentUnavailableView {
                     Label("mlisb", systemImage: "doc.richtext")
@@ -102,12 +102,14 @@ struct WorkspaceView: View {
 private struct FolderView: View {
     @Bindable var model: FolderModel
     let nav: NavState
+    let isShown: Bool
     @State private var search: SearchModel
     @State private var visibility = NavigationSplitViewVisibility.automatic
 
-    init(model: FolderModel, nav: NavState) {
+    init(model: FolderModel, nav: NavState, isShown: Bool) {
         self.model = model
         self.nav = nav
+        self.isShown = isShown
         _search = State(initialValue: SearchModel(root: model.root))
     }
 
@@ -131,7 +133,7 @@ private struct FolderView: View {
             .onChange(of: nav.searchRequest) { visibility = .all }
         } detail: {
             if let document = model.document {
-                EditorPane(document: document, showInWorkspace: model.show).id(document.url)
+                EditorPane(document: document, showInWorkspace: model.show, isShown: isShown).id(document.url)
             } else if let url = model.preview {
                 Preview(url: url).id(url)
             } else {

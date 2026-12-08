@@ -7,6 +7,8 @@ struct EditorPane: View {
     @Bindable var document: Document
     /// Shows a file inside the current workspace; false if it isn't part of it.
     var showInWorkspace: (URL) -> Bool = { _ in false }
+    /// Whether this pane's window is on screen; a hidden one doesn't follow the inspector toggle.
+    var isShown = true
     @AppStorage("sourceMode") private var sourceMode = false
     @AppStorage("showOutline") private var showOutline = false
     @AppStorage("textSize") private var textSize = ReadingSettings.defaultSize
@@ -14,7 +16,19 @@ struct EditorPane: View {
     @AppStorage("showLineNumbers") private var showLineNumbers = false
     @State private var lineDigits = 1
     @State private var showFind = false
+    @State private var inspectorShown: Bool
     @Environment(\.openWindow) private var openWindow
+
+    init(document: Document, showInWorkspace: @escaping (URL) -> Bool = { _ in false }, isShown: Bool = true) {
+        self.document = document
+        self.showInWorkspace = showInWorkspace
+        self.isShown = isShown
+        _inspectorShown = State(initialValue: isShown && UserDefaults.standard.bool(forKey: "showOutline"))
+    }
+
+    private var inspectorBinding: Binding<Bool> {
+        Binding(get: { inspectorShown }, set: { inspectorShown = $0; if isShown { showOutline = $0 } })
+    }
 
     private var bus: EditorBus { EditorBus(id: document.url.path) }
 
@@ -31,10 +45,15 @@ struct EditorPane: View {
                 if showFind { FindBar(bus: bus, isPresented: $showFind) }
             }
         }
-        .inspector(isPresented: $showOutline) {
-            InspectorView(document: document, jump: jump)
-                .inspectorColumnWidth(min: 160, ideal: 220, max: 400)
+        .inspector(isPresented: inspectorBinding) {
+            if inspectorShown {
+                InspectorView(document: document, jump: jump)
+                    .inspectorColumnWidth(min: 160, ideal: 220, max: 400)
+            }
         }
+        .transaction(value: inspectorShown) { $0.disablesAnimations = true }
+        .onChange(of: showOutline) { if isShown { inspectorShown = showOutline } }
+        .onChange(of: isShown) { if isShown { inspectorShown = showOutline } }
         .toolbar {
             ReviewToolbar(document: document)
             ToolbarItem { Toggle(isOn: $showOutline) { Label("Table of Contents", systemImage: "list.bullet.indent") } }
@@ -75,6 +94,8 @@ struct EditorPane: View {
         config.services.latex = Self.latex
         config.extensions = [StrikethroughExtension()]
         config.revealAllSyntax = sourceMode
+        // Tables keep their image during the drag and re-render once when it ends.
+        config.rendersTablesDuringLiveResize = false
         // A centered column of at most the chosen width that shrinks with the pane. (The engine's
         // own readingWidth is a fixed width and clips in a narrow window.)
         let gutter = showLineNumbers
@@ -99,14 +120,12 @@ struct EditorPane: View {
     }
 
     private func jump(to heading: Heading) {
-        guard let textView = NSApp.keyWindow?.contentView?.editorTextView(),
-              let index = Outline.headings(in: document.text).firstIndex(of: heading)
-        else { return }
+        guard let textView = NSApp.keyWindow?.contentView?.editorTextView() else { return }
         // The editor's text can differ from the file's (shortened wiki links), so
         // take the same heading's position from what is displayed.
         let displayed = Outline.headings(in: textView.string)
-        guard displayed.indices.contains(index) else { return }
-        textView.reveal(NSRange(location: displayed[index].range.location, length: 0))
+        guard displayed.indices.contains(heading.id) else { return }
+        textView.reveal(NSRange(location: displayed[heading.id].range.location, length: 0))
     }
 
     /// The editor's text view appears a moment after the pane, so wait for it.
@@ -230,7 +249,12 @@ private struct FindBar: View {
         .onDisappear { bus.post("findClear") }
         .onChange(of: query) {
             index = 0
-            search()
+            if query.isEmpty { search() }
+        }
+        .task(id: query) {
+            guard !query.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { search() }
         }
         .onReceive(NotificationCenter.default.publisher(for: bus.name("findResults"))) { note in
             count = note.userInfo?["count"] as? Int ?? 0
