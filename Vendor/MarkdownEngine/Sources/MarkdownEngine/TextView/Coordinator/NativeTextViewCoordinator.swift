@@ -198,10 +198,15 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     /// window count around the proposed edit, so textDidChange can update the
     /// census from the edited window alone instead of rescanning the document.
     var pendingBacktickWindow: (location: Int, oldLength: Int, oldCount: Int)?
-    /// Whether the PRE-edit text around the pending edit touched a registered
-    /// extension block fence — captured in shouldChangeTextIn so a DELETED
-    /// fence still forces the full restyle in textDidChange.
-    var pendingExtFenceTouched = false
+    /// mlisb: the PRE-edit structure of the lines the pending edit touches — captured in
+    /// shouldChangeTextIn so textDidChange can tell an edit that re-pairs distant lines
+    /// (full restyle) from one that leaves them as they were.
+    var pendingEditStructure: (location: Int, oldLength: Int, lines: [EditLineStructure], role: EditLineStructure.FenceRole?)?
+    /// mlisb: whether any proposed edit since the last restyle touched such a line — what decides
+    /// when the recorded lines cannot be trusted to describe the edit (several edits, IME, undo).
+    var pendingEditTouchedStructure = false
+    /// mlisb: whether the last textDidChange restyled the whole document (read by tests).
+    var lastRestyleWasFullDocument = false
     /// Set in shouldChangeTextIn when an edit changes list-leading syntax or a
     /// line break, which can shift every following ordered number; consumed
     /// once in textDidChange to restyle the affected ordered run.

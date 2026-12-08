@@ -266,11 +266,31 @@ extension NativeTextViewCoordinator {
         // on BOTH sides of the edit: the pre-edit window (captured in
         // shouldChangeTextIn, catches a deleted fence) and the post-edit
         // window (catches a typed/pasted one). No-op with no block extensions.
-        let extFenceStructureChanged = pendingExtFenceTouched
-            || editWindowTouchesExtensionFence(in: fullText, around: safeEditedRange)
-        pendingExtFenceTouched = false
+        // mlisb: the two sides are compared line for line, so an edit that leaves a line's part in
+        // those pairings as it was keeps the scoped restyle.
+        let postEditStructure = editWindowStructure(in: fullText, around: safeEditedRange)
+        let preEdit = pendingEditStructure
+        let preEditTouchedStructure = pendingEditTouchedStructure
+        pendingEditStructure = nil
+        pendingEditTouchedStructure = false
+        let extFenceStructureChanged: Bool
+        // mlisb: the recorded lines describe THIS edit only when it is the one tracked edit (as for the census).
+        if let preEdit, singleTrackedEdit, wtEditedFallback == nil, lengthDelta != Int.min,
+           preEdit.location == editedRange.location, editedRange.length - lengthDelta == preEdit.oldLength {
+            extFenceStructureChanged = EditLineStructure.changesDistantStructure(
+                before: preEdit.lines, after: postEditStructure,
+                roles: (preEdit.role, EditLineStructure.fenceRole(ofLineAt: safeEditedRange.location, in: fullText, blocks: parsed.blocks)))
+        } else {
+            extFenceStructureChanged = preEditTouchedStructure || postEditStructure.contains { !$0.isInert }
+        }
+        lastRestyleWasFullDocument = codeBlockStructureChanged || extFenceStructureChanged
         if codeBlockStructureChanged || extFenceStructureChanged {
             effectiveParagraphCandidates = [NSRange(location: 0, length: fullText.length)]
+        } else if postEditStructure.contains(where: { $0.fence != nil }),
+                  let block = EditLineStructure.block(atLineOf: safeEditedRange.location, in: fullText, blocks: parsed.blocks),
+                  block.kind == .fencedCode {
+            // mlisb: an opener's info string is the language of its whole block.
+            effectiveParagraphCandidates.append(block.range)
         }
         // Restyle only latex/imageEmbed paragraphs the EDIT touches (mirrors the
         // table loop below); the caret entering/leaving a formula, which flips
@@ -724,30 +744,13 @@ extension NativeTextViewCoordinator {
         }
     }
 
-    /// Whether the line-expanded window around `range` contains a registered
-    /// extension block fence. O(edit window) — the lines touched by the edit,
-    /// not the document.
-    func editWindowTouchesExtensionFence(in text: NSString, around range: NSRange) -> Bool {
-        let fences = cachedExtensionRegistry.blockEntries
-        guard range.location != NSNotFound, range.location >= 0,
-              NSMaxRange(range) <= text.length else { return false }
-        let window = text.lineRange(for: range)
-        let windowText = text.substring(with: window)
-        // mlisb: ``` / ~~~ fences (any length, indented or quoted) re-pair distant lines too.
-        if windowText.contains("```") || windowText.contains("~~~") { return true }
-        // mlisb: a `===` / `---` line turns the paragraph above it into a heading (or opens front matter).
-        var isRule = false
-        windowText.enumerateLines { line, stop in
-            if BlockParser.isSetextUnderline(line) { isRule = true; stop = true }
-        }
-        if isRule { return true }
-        // mlisb: HTML comments and aligned containers pair an opener with a distant closer, like a fence.
-        let lowered = windowText.lowercased()
-        if lowered.contains("<!--") || lowered.contains("-->") || lowered.contains("<p") || lowered.contains("<div")
-            || lowered.contains("</p") || lowered.contains("</div") { return true }
-        // mlisb: a definition line changes how every use of its label renders.
-        if ReferenceTable.touchesDefinition(in: text, range: window) { return true }
-        return fences.contains { windowText.contains($0.fence) }
+    /// What each line the edit at `range` touches contributes to pairings that
+    /// reach past it: a registered extension block fence and, mlisb, a ``` / ~~~
+    /// fence, a rule line, an HTML comment or aligned container, a definition.
+    /// O(edit window) — the lines touched by the edit, not the document.
+    func editWindowStructure(in text: NSString, around range: NSRange) -> [EditLineStructure] {
+        EditLineStructure.window(in: text, around: range,
+                                 extensionFences: cachedExtensionRegistry.blockEntries.map(\.fence))
     }
 
     /// Compare the touched line's list prefix before and after a proposed
@@ -890,7 +893,12 @@ extension NativeTextViewCoordinator {
         if affectedCharRange.location >= 0, NSMaxRange(affectedCharRange) <= preNS.length {
             pendingBacktickWindow = (affectedCharRange.location, affectedCharRange.length,
                 MarkdownDetection.backtickWindowCount(in: preNS, around: affectedCharRange))
-            pendingExtFenceTouched = editWindowTouchesExtensionFence(in: preNS, around: affectedCharRange)
+            // mlisb: the pre-edit side of the comparison textDidChange makes.
+            let preLines = editWindowStructure(in: preNS, around: affectedCharRange)
+            pendingEditStructure = (
+                affectedCharRange.location, affectedCharRange.length, preLines,
+                preEditParsed.flatMap { EditLineStructure.fenceRole(ofLineAt: affectedCharRange.location, in: preNS, blocks: $0.blocks) })
+            pendingEditTouchedStructure = pendingEditTouchedStructure || preLines.contains { !$0.isInert }
             // A programmatic sub-edit (e.g. list continuation) only OR-adds to
             // this signal, so it cannot clear the user keystroke's structural
             // marker, indentation, or line-break change.
@@ -912,7 +920,7 @@ extension NativeTextViewCoordinator {
             pendingListStructureEdit = isProgrammaticEdit ? (pendingListStructureEdit || structural) : structural
         } else {
             pendingBacktickWindow = nil
-            pendingExtFenceTouched = false
+            pendingEditStructure = nil
             pendingListStructureEdit = true
         }
         if isProgrammaticEdit { return true }

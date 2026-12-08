@@ -96,9 +96,12 @@ struct MlisbGFMReferenceTests {
             text: .constant(""), fontName: "SF Pro", fontSize: 16,
             isWikiLinkActive: .constant(false), onLinkClick: nil, onInlineSelectionChange: nil)
         let text = "[use]\n\n[use]: /one\nplain\n" as NSString
-        #expect(c.editWindowTouchesExtensionFence(in: text, around: NSRange(location: 14, length: 1)))
-        #expect(!c.editWindowTouchesExtensionFence(in: text, around: NSRange(location: 2, length: 1)))
-        #expect(!c.editWindowTouchesExtensionFence(in: text, around: NSRange(location: 21, length: 1)))
+        func structural(_ location: Int) -> Bool {
+            c.editWindowStructure(in: text, around: NSRange(location: location, length: 1)).contains { !$0.isInert }
+        }
+        #expect(structural(14))
+        #expect(!structural(2))
+        #expect(!structural(21))
     }
 
     @Test("footnote references are small raised markers; a definition marker is dimmed; undefined ids stay text")
