@@ -6,6 +6,8 @@ class EditorOverlay: NSView {
     private var observers: [NSObjectProtocol] = []
     private var signature = CGPoint.zero
     private var wanted = false
+    private var occlusionObserver: NSObjectProtocol?
+    private(set) var pollTask: Task<Void, Never>?
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -54,24 +56,51 @@ class EditorOverlay: NSView {
         wanted = false
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        pollTask?.cancel()
+        pollTask = nil
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        occlusionObserver = nil
         removeFromSuperview()
     }
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        guard superview != nil else { return }
+        updatePolling()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        occlusionObserver = window.map { window in
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.updatePolling(redraw: true) } }
+        }
+        updatePolling()
+    }
+
+    /// Polls only while the overlay is in a visible window, one loop at a time.
+    private func updatePolling(redraw: Bool = false) {
+        pollTask?.cancel()
+        pollTask = nil
+        guard superview != nil, window?.occlusionState.contains(.visible) == true else { return }
+        if redraw { checkLayout() }
         // The engine relays out without telling us (images, folded syntax, a new inset), so poll.
-        Task { [weak self] in
-            while true {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard let self, self.superview != nil else { return }
-                let now = CGPoint(x: self.textView?.textContainerOrigin.x ?? 0,
-                                  y: self.textView?.textLayoutManager?.usageBoundsForTextContainer.height ?? 0)
-                if now != self.signature {
-                    self.signature = now
-                    self.needsDisplay = true
-                }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250), tolerance: .milliseconds(100))
+                guard !Task.isCancelled, let self, self.superview != nil else { return }
+                self.checkLayout()
             }
+        }
+    }
+
+    private func checkLayout() {
+        let now = CGPoint(x: textView?.textContainerOrigin.x ?? 0,
+                          y: textView?.textLayoutManager?.usageBoundsForTextContainer.height ?? 0)
+        if now != signature {
+            signature = now
+            needsDisplay = true
         }
     }
 }
