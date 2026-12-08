@@ -176,6 +176,37 @@ import Observation
 
     /// The smallest UTF-16 range of `old` whose replacement turns it into `new`.
     nonisolated static func edit(_ old: String, _ new: String) -> (range: NSRange, replacement: String) {
+        var a = old, b = new
+        a.makeContiguousUTF8()
+        b.makeContiguousUTF8()
+        let found = a.utf8.withContiguousStorageIfAvailable { a in
+            b.utf8.withContiguousStorageIfAvailable { b in edit(utf8: a, b) }
+        }
+        return (found ?? nil) ?? editByUnits(old, new)
+    }
+
+    /// `edit` over UTF-8 bytes, compared in place; the range never splits a Unicode scalar.
+    private nonisolated static func edit(utf8 a: UnsafeBufferPointer<UInt8>, _ b: UnsafeBufferPointer<UInt8>)
+        -> (range: NSRange, replacement: String) {
+        @inline(__always) func continuation(_ byte: UInt8) -> Bool { byte & 0xC0 == 0x80 }
+        let shorter = min(a.count, b.count)
+        var p = 0
+        while p < shorter, a[p] == b[p] { p += 1 }
+        while p > 0, (p < a.count && continuation(a[p])) || (p < b.count && continuation(b[p])) { p -= 1 }
+        var s = 0
+        while s < shorter - p, a[a.count - 1 - s] == b[b.count - 1 - s] { s += 1 }
+        // The suffix bytes are equal in both, so one check covers both strings.
+        while s > 0, continuation(a[a.count - s]) { s -= 1 }
+        var location = 0, length = 0
+        for i in 0..<a.count - s where !continuation(a[i]) {
+            let units = a[i] >= 0xF0 ? 2 : 1
+            if i < p { location += units } else { length += units }
+        }
+        return (NSRange(location: location, length: length),
+                String(decoding: UnsafeBufferPointer(rebasing: b[p..<b.count - s]), as: UTF8.self))
+    }
+
+    private nonisolated static func editByUnits(_ old: String, _ new: String) -> (range: NSRange, replacement: String) {
         let a = Array(old.utf16), b = Array(new.utf16)
         var p = 0
         while p < a.count, p < b.count, a[p] == b[p] { p += 1 }
