@@ -1,3 +1,4 @@
+import MarkdownEngine
 import MlisbKit
 import SwiftUI
 
@@ -299,6 +300,25 @@ final class ReviewOverlay: EditorOverlay {
             }
             return out
         }
+        // A table or image drawn in place of its source is marked as its picture, not as its hidden text.
+        func marks(_ ranges: [NSRange]) -> [CGRect] {
+            var out: [CGRect] = [], pictures: [CGRect] = []
+            func text(_ from: Int, _ to: Int) {
+                var end = to
+                while end > from, [10, 13].contains(string.character(at: end - 1)) { end -= 1 }
+                out += rects(NSRange(location: from, length: end - from))
+            }
+            for range in ranges {
+                var at = range.location
+                for block in textView.renderedBlockFrames(in: range) {
+                    if block.source.location > at { text(at, block.source.location) }
+                    if !pictures.contains(block.frame) { pictures.append(block.frame) }
+                    at = max(at, NSMaxRange(block.source))
+                }
+                if at < NSMaxRange(range) { text(at, NSMaxRange(range)) }
+            }
+            return out + pictures
+        }
         // The segment of a trailing newline would stretch to the margin.
         func trimmed(_ range: NSRange) -> NSRange {
             var r = range.clamped(to: length)
@@ -326,12 +346,12 @@ final class ReviewOverlay: EditorOverlay {
                 NSRect(x: barX, y: y - 1, width: 8, height: 2).fill()
             case .added, .modified:
                 let color = part.change.kind == .added ? NSColor.systemGreen : NSColor.systemOrange
-                let block = rects(part.range)
+                let block = marks([part.range])
                 guard let top = block.map(\.minY).min(), let bottom = block.map(\.maxY).max() else { continue }
                 color.setFill()
                 NSRect(x: barX, y: top, width: 3, height: bottom - top).fill()
                 color.withAlphaComponent(0.18).setFill()
-                let tinted = part.words.map { $0.flatMap(rects) } ?? block
+                let tinted = part.words.map(marks) ?? block
                 tinted.forEach { $0.fill() }
             }
         }
