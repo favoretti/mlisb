@@ -766,9 +766,6 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             restoring: context.coordinator.selectionToRestore(for: documentId, text: text) ?? keptSelection
         )
         textView.recalcOverscroll(for: nsView)
-        // mlisb: the rebuild laid the whole document out and the line above measured it, so the
-        // frame change that follows need not lay it out again.
-        if textView.canMeasureFullLayout { textView.pendingFullLayoutMeasure = false }
         (nsView as? ClampedScrollView)?.clampToInsets()
         if externalReplace {  // mlisb: clampToInsets limits it to the new height
             nsView.contentView.scroll(to: NSPoint(x: nsView.contentView.bounds.origin.x, y: keptScrollY))

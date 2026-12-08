@@ -23,13 +23,9 @@ extension NativeTextView {
         debugTag: String = "?"
     ) {
         let lineHeight = layoutBridgeDefaultLineHeight(for: self.baseFont, using: layoutBridge)
-        // File switch/resize forces full layout until height settles; typing stays O(edit).
+        // File switch/resize forces a full layout; typing stays O(edit).
         if debugTag == "?" { pendingFullLayoutMeasure = true }
-        let forcedFullLayout = pendingFullLayoutMeasure && canMeasureFullLayout
-        let measured = measuredBaseContentHeight(
-            minimumHeight: lineHeight,
-            forceFullLayout: forcedFullLayout
-        )
+        let measured = currentBaseContentHeight(minimumHeight: lineHeight)
         let visibleHeight = scrollView.contentView.bounds.height
         let resolvedOverscroll = resolvedOverscroll(
             baseContentHeight: measured,
@@ -39,19 +35,138 @@ extension NativeTextView {
 
         let baseHeightChanged = abs(measured - baseContentHeight) > 0.5
         let overscrollChanged = abs(resolvedOverscroll - activeBottomOverscroll) > 0.5
-        // Height settled → stop forcing full layout (until the next switch/resize).
-        if forcedFullLayout && !(baseHeightChanged || overscrollChanged) { pendingFullLayoutMeasure = false }
-        // A persistent fullLayout=1 with hChanged/osChanged flipping every
-        // keystroke = the bistable-height loop: every keystroke then pays a
-        // FULL document ensureLayout inside the overscroll span.
         PerfTrace.note {
-            "overscroll[\(debugTag)]: fullLayout=\(forcedFullLayout ? 1 : 0) h=\(Int(measured))\(baseHeightChanged ? " hChanged" : "")\(overscrollChanged ? " osChanged" : "")"
+            "overscroll[\(debugTag)]: measured=\(heightIsMeasured ? 1 : 0) h=\(Int(measured))\(baseHeightChanged ? " hChanged" : "")\(overscrollChanged ? " osChanged" : "")"
         }
         guard baseHeightChanged || overscrollChanged else { return }
         baseContentHeight = measured
         activeBottomOverscroll = resolvedOverscroll
         applyManagedFrameSize(width: targetWidth ?? frame.size.width)
     }
+
+    /// mlisb: the content height, from the cheapest source that is exact.
+    /// - Nothing edited since the last measure: the stored height.
+    /// - Edited, and the walk from the head reached the end of the text: everything is laid
+    ///   out, so the end of the text is where TextKit says. A walk that stopped a short way
+    ///   before the end is finished first.
+    /// - Edited above the height anchor: the anchor's new top plus the unchanged height below.
+    /// - Anything else (a pending full measure, an edit at or below the anchor, no anchor): a
+    ///   full layout.
+    /// TextKit's estimate is used only while a full measure is pending and cannot run yet. Away
+    /// from that it is off by thousands of points once layout outside the viewport has been
+    /// dropped, and following it made the frame height flip between values.
+    private func currentBaseContentHeight(minimumHeight: CGFloat) -> CGFloat {
+        // Laying out makes TextKit propose frame sizes; those wait for this result.
+        let wasDeferring = isDeferringHeightEcho
+        isDeferringHeightEcho = true
+        defer {
+            isDeferringHeightEcho = wasDeferring
+            if !wasDeferring { heightEchoWasDeferred = false }
+        }
+        if !pendingFullLayoutMeasure, heightIsMeasured {
+            guard heightDirtyFromEnd != nil else { return baseContentHeight }
+            if headWalk == nil { ensureVisibleLayout() }
+            if let bottom = contentBottomAfterEdit() {
+                measuredContentBottom = bottom
+                heightDirtyFromEnd = nil
+                anchorContentHeight()
+                return contentHeight(forBottom: bottom, minimumHeight: minimumHeight)
+            }
+        }
+        guard canMeasureFullLayout else {
+            pendingFullLayoutMeasure = true
+            heightIsMeasured = false
+            contentHeightAnchor = nil
+            return measuredBaseContentHeight(minimumHeight: minimumHeight, forceFullLayout: false)
+        }
+        measuredContentBottom = measuredContentBottom(forceFullLayout: true)
+        let height = contentHeight(forBottom: measuredContentBottom, minimumHeight: minimumHeight)
+        pendingFullLayoutMeasure = false
+        heightIsMeasured = true
+        heightDirtyFromEnd = nil
+        // Everything is laid out: this only picks the anchor for the current viewport.
+        ensureVisibleLayout()
+        return height
+    }
+
+    /// mlisb: the content bottom after edits, when the last walk from the head can answer.
+    private func contentBottomAfterEdit() -> CGFloat? {
+        guard let walk = headWalk, let dirty = heightDirtyFromEnd else { return nil }
+        if walk.through == 0 { return measuredContentBottom(forceFullLayout: false) }
+        // The walk stopped a short way before the end: lay out the rest.
+        if walk.through <= 16_384, let tlm = textLayoutManager, let length = textStorage?.length,
+           let stop = tlm.location(tlm.documentRange.location, offsetBy: max(length - walk.through, 0)),
+           let rest = NSTextRange(location: stop, end: tlm.documentRange.endLocation) {
+            tlm.ensureLayout(for: rest)
+            headWalk = (0, nil)
+            return measuredContentBottom(forceFullLayout: false)
+        }
+        guard let anchor = contentHeightAnchor, dirty > anchor.distanceFromEnd,
+              let tlm = textLayoutManager, let length = textStorage?.length, length >= anchor.distanceFromEnd,
+              let location = tlm.location(tlm.documentRange.location, offsetBy: length - anchor.distanceFromEnd)
+        else { return nil }
+        // The edit pushed the anchor below where the walk stopped: lay out what lies between.
+        if walk.through > anchor.distanceFromEnd,
+           let stop = tlm.location(tlm.documentRange.location, offsetBy: length - walk.through),
+           let between = NSTextRange(location: stop, end: location) {
+            tlm.ensureLayout(for: between)
+        }
+        // Enumerating alone hands back the position from before the edit; `ensureLayout` on
+        // the paragraph moves it.
+        var top: CGFloat?
+        for pass in 0..<2 {
+            var range: NSTextRange?
+            tlm.enumerateTextLayoutFragments(from: location, options: [.ensuresLayout]) { fragment in
+                if fragment.rangeInElement.location.compare(location) == .orderedSame {
+                    range = fragment.rangeInElement
+                    top = fragment.layoutFragmentFrame.minY
+                }
+                return false
+            }
+            guard let range else { return nil }
+            if pass == 0 { tlm.ensureLayout(for: range) }
+        }
+        guard let top else { return nil }
+        headWalk = (anchor.distanceFromEnd, top)
+        return top + anchor.tail
+    }
+
+    /// mlisb: anchors the current height at the paragraph the last walk from the head stopped at.
+    private func anchorContentHeight() {
+        guard heightIsCurrent, let walk = headWalk else { return }
+        contentHeightAnchor = walk.stopMinY.map { (walk.through, measuredContentBottom - $0) }
+    }
+
+    private func contentHeight(forBottom bottom: CGFloat, minimumHeight: CGFloat) -> CGFloat {
+        let minimumContentHeight = ceil(max(minimumHeight, 0) + (textContainerInset.height * 2))
+        return max(ceil(bottom + (textContainerInset.height * 2)), minimumContentHeight)
+    }
+
+    /// mlisb: text or attributes changed from `distance` characters before the end of the text
+    /// on. The height is measured again in this turn of the run loop at the latest.
+    func noteContentHeightChanged(fromEnd distance: Int) {
+        heightDirtyFromEnd = min(heightDirtyFromEnd ?? .max, distance)
+        headWalk = nil
+        guard !heightMeasureScheduled else { return }
+        heightMeasureScheduled = true
+        RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.heightMeasureScheduled = false
+                guard self.heightDirtyFromEnd != nil, let scrollView = self.enclosingScrollView else { return }
+                self.recalcOverscroll(for: scrollView, debugTag: "contentChanged")
+                (scrollView as? ClampedScrollView)?.clampToInsets()
+            }
+        }
+    }
+
+    @objc func storageDidProcessEditing(_ notification: Notification) {
+        guard let storage = notification.object as? NSTextStorage, storage === textStorage else { return }
+        noteContentHeightChanged(fromEnd: storage.length - NSMaxRange(storage.editedRange))
+    }
+
+    /// mlisb: whether the stored height needs no new measure.
+    var heightIsCurrent: Bool { heightIsMeasured && heightDirtyFromEnd == nil && !pendingFullLayoutMeasure }
 
     /// mlisb: whether a pending full measure can run now. During an animated resize it waits for
     /// the width to settle, and a view with no width yet has nothing worth laying out.
@@ -97,8 +212,12 @@ extension NativeTextView {
     }
 
     func measuredBaseContentHeight(minimumHeight: CGFloat, forceFullLayout: Bool = false) -> CGFloat {
-        let minimumContentHeight = ceil(max(minimumHeight, 0) + (textContainerInset.height * 2))
-        guard let textLayoutManager else { return minimumContentHeight }
+        contentHeight(forBottom: measuredContentBottom(forceFullLayout: forceFullLayout), minimumHeight: minimumHeight)
+    }
+
+    /// The unrounded bottom of the content, without the insets.
+    private func measuredContentBottom(forceFullLayout: Bool) -> CGFloat {
+        guard let textLayoutManager else { return 0 }
 
         // Partial TextKit-2 layout under-measures and oscillates; force full layout only on switch/resize.
         if forceFullLayout {
@@ -187,7 +306,7 @@ extension NativeTextView {
             }
         }
 
-        return max(ceil(rawHeight + (textContainerInset.height * 2)), minimumContentHeight)
+        return rawHeight
     }
 
     /// Fixed reading-column width = wrap width + horizontal insets on both sides.
@@ -295,6 +414,12 @@ extension NativeTextView {
                 // into one transaction that reads the latest width.
                 scheduleTableWidthChangeUpdate()
             }
+        } else if heightIsCurrent || isDeferringHeightEcho {
+            // mlisb: TextKit proposes its estimate of the height, which moves as it lays out and
+            // drops fragments while scrolling. The measured height stands; after an edit the
+            // new one is measured once the layout pass that sent this is through.
+            if !heightIsCurrent { heightEchoWasDeferred = true }
+            applyManagedFrameSize(width: newSize.width)
         } else {
             recalcOverscroll(
                 for: scrollView,
@@ -531,11 +656,35 @@ extension NativeTextView {
     /// (tried as a perf win) caused content shifts, spurious caret reveals, and
     /// a bistable frame height; steady-state cost here is an enumeration over
     /// already-laid-out fragments.
+    /// mlisb: it goes one viewport further down and notes the paragraph it stops at, which
+    /// the height is anchored to (`contentHeightAnchor`).
     func ensureVisibleLayout() {
         guard let tlm = textLayoutManager else { return }
-        let visBot = visibleRect.maxY
+        let wasDeferring = isDeferringHeightEcho
+        isDeferringHeightEcho = true
+        let limit = visibleRect.maxY + visibleRect.height
+        var stop: NSTextLayoutFragment?
         tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
-            fragment.layoutFragmentFrame.minY <= visBot
+            if fragment.layoutFragmentFrame.minY <= limit { return true }
+            stop = fragment
+            return false
+        }
+        isDeferringHeightEcho = wasDeferring
+
+        if let stop, let length = textStorage?.length {
+            let distance = length - tlm.offset(from: tlm.documentRange.location, to: stop.rangeInElement.location)
+            headWalk = (distance, stop.layoutFragmentFrame.minY)
+        } else {
+            headWalk = (0, nil)
+        }
+        anchorContentHeight()
+
+        // A frame proposal that came during the walk, after an edit: measure now.
+        if !wasDeferring, heightEchoWasDeferred {
+            heightEchoWasDeferred = false
+            if !heightIsCurrent, let scrollView = enclosingScrollView {
+                recalcOverscroll(for: scrollView, debugTag: "setFrameSize")
+            }
         }
     }
 }

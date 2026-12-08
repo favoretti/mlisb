@@ -22,8 +22,29 @@ final class NativeTextView: NSTextView {
     var baseContentHeight: CGFloat = 0
     var activeBottomOverscroll: CGFloat = 0
     var isApplyingManagedFrameSize = false
-    /// Set on switch/resize to force full-layout height measurement until the cascade settles.
+    /// Set on switch/resize: the next height measure lays the whole document out.
     var pendingFullLayoutMeasure = false
+    /// mlisb: `baseContentHeight` comes from a full layout (or from one plus the edits since), not
+    /// from TextKit's estimate. While it does, TextKit's own frame proposals are not measured.
+    var heightIsMeasured = false
+    /// mlisb: the unrounded bottom of the content that `baseContentHeight` was derived from.
+    var measuredContentBottom: CGFloat = 0
+    /// mlisb: a paragraph below the viewport, by its distance from the end of the text, and the
+    /// height from its top to the content bottom. Edits above it leave both unchanged, so the
+    /// new height is its new top plus `tail`, with nothing below the viewport laid out.
+    var contentHeightAnchor: (distanceFromEnd: Int, tail: CGFloat)?
+    /// mlisb: the lowest character edited since the height was measured, counted from the end
+    /// of the text; nil when nothing was.
+    var heightDirtyFromEnd: Int?
+    /// mlisb: the last walk from the head (`ensureVisibleLayout`), while no edit has come since:
+    /// the paragraph it stopped at, by distance from the end of the text, and that paragraph's
+    /// top. `through` 0 with no top: it reached the end.
+    var headWalk: (through: Int, stopMinY: CGFloat?)?
+    var heightMeasureScheduled = false
+    /// mlisb: a layout pass of ours is running; TextKit's frame proposals during it are not
+    /// measured on the spot (`heightEchoWasDeferred` notes one that came after an edit).
+    var isDeferringHeightEcho = false
+    var heightEchoWasDeferred = false
     /// mlisb: test seam. Whole-document layouts asked for by height measures and rebuilds.
     var fullLayoutPassCount = 0
     /// mlisb: test seam. Style passes over the whole document (rebuilds and full restyles).
@@ -196,6 +217,24 @@ final class NativeTextView: NSTextView {
             reportFocusLossOnRemoval()
         }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    // mlisb: every storage edit marks the height for a new measure (`NativeTextView+FrameAndOverscroll`).
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        guard let textStorage else { return }
+        let name = NSTextStorage.didProcessEditingNotification
+        NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(storageDidProcessEditing(_:)), name: name, object: textStorage)
+    }
+
+    // mlisb: the inset moves the wrap width and is part of the height.
+    override var textContainerInset: NSSize {
+        didSet {
+            guard textContainerInset != oldValue else { return }
+            noteContentHeightChanged(fromEnd: 0)
+        }
     }
 
     override func viewDidMoveToWindow() {

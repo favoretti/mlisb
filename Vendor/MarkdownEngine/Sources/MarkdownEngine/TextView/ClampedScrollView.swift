@@ -202,7 +202,8 @@ final class ClampedScrollView: NSScrollView {
         // stale-small height clamps the tick straight back = "scroll doesn't work". When
         // a clamp-back is imminent, force one fresh full-layout re-measure first. This is
         // self-limiting (only at the bottom) and still clamps to the real content height.
-        if let textView = container?.textView,
+        // mlisb: not when the height is a current full measure; the clamp-back is then right.
+        if let textView = container?.textView, !textView.heightIsCurrent,
            b.origin.y > realHeight - b.height {
             textView.pendingFullLayoutMeasure = true
             textView.recalcOverscroll(for: self)

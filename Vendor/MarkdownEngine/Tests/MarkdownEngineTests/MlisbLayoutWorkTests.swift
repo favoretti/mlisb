@@ -169,3 +169,232 @@ struct MlisbOpenLayoutWorkTests {
         window.close()
     }
 }
+
+@MainActor
+@Suite("mlisb layout work: scrolling and the measured height", .serialized)
+struct MlisbMeasuredHeightTests {
+    /// One scroll step the way a wheel event lands: move the clip, then display.
+    private func step(_ window: NSWindow, _ sv: NSScrollView, to y: CGFloat) {
+        sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+        sv.reflectScrolledClipView(sv.contentView)
+        window.displayIfNeeded()
+    }
+
+    private func staged(sections: Int = 260) async throws -> (NSWindow, ClampedScrollView, NativeTextView, CGFloat) {
+        let model = LayoutWorkHost.Model(LayoutWorkHost.document(sections: sections))
+        let (window, sv, tv, _) = try await LayoutWorkHost.stage(model)
+        window.displayIfNeeded()
+        await LayoutWorkHost.spin(0.3)
+        #expect(tv.heightIsCurrent)
+        return (window, sv, tv, tv.scrollableContentHeight - sv.contentView.bounds.height)
+    }
+
+    /// Where a full layout puts each paragraph, by its offset in the text.
+    private func paragraphTops(_ tv: NativeTextView) throws -> [Int: CGFloat] {
+        let tlm = try #require(tv.textLayoutManager)
+        tlm.ensureLayout(for: tlm.documentRange)
+        var tops: [Int: CGFloat] = [:]
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
+            tops[tlm.offset(from: tlm.documentRange.location, to: fragment.rangeInElement.location)] = fragment.layoutFragmentFrame.minY
+            return true
+        }
+        return tops
+    }
+
+    /// How far the first laid-out paragraph of the viewport is from where a full layout put it.
+    private func viewportOffsetFromFullLayout(_ tv: NativeTextView, _ tops: [Int: CGFloat]) -> CGFloat? {
+        guard let tlm = tv.textLayoutManager, let viewport = tlm.textViewportLayoutController.viewportRange else { return nil }
+        var result: CGFloat?
+        var seen = 0
+        tlm.enumerateTextLayoutFragments(from: viewport.location, options: []) { fragment in
+            seen += 1
+            let offset = tlm.offset(from: tlm.documentRange.location, to: fragment.rangeInElement.location)
+            if fragment.state == .layoutAvailable, let top = tops[offset] {
+                result = fragment.layoutFragmentFrame.minY - top
+                return false
+            }
+            return seen < 5
+        }
+        return result
+    }
+
+    @Test("scrolling to the bottom and back keeps the height and moves the clip by the step only")
+    func scrollKeepsHeight() async throws {
+        let (window, sv, tv, maxY) = try await staged()
+        let height = tv.baseContentHeight
+        let fullLayouts = tv.fullLayoutPassCount
+        #expect(maxY > 20_000)
+
+        var targets: [CGFloat] = []
+        var y: CGFloat = 0
+        while y + 700 < maxY - 1500 { y += 700; targets.append(y) }
+        // The last stretch in small steps, where TextKit's estimate of the height used to be
+        // taken for the height, then the bottom itself and the way back.
+        while y + 37 < maxY { y += 37; targets.append(y) }
+        targets.append(maxY)
+        while y - 450 > 0 { y -= 450; targets.append(y) }
+
+        var heightChanges = 0
+        var misplaced = 0
+        for target in targets {
+            step(window, sv, to: target)
+            if abs(tv.baseContentHeight - height) > 0.5 { heightChanges += 1 }
+            if abs(sv.contentView.bounds.origin.y - target) > 1 { misplaced += 1 }
+        }
+        #expect(heightChanges == 0)
+        #expect(misplaced == 0)
+        // No step laid the whole document out to measure it.
+        #expect(tv.fullLayoutPassCount == fullLayouts)
+        await LayoutWorkHost.spin(0.2)
+        #expect(abs(tv.baseContentHeight - height) <= 0.5)
+        #expect(abs(tv.baseContentHeight - LayoutWorkHost.fullMeasure(tv)) <= 0.5)
+        window.close()
+    }
+
+    @Test("TextKit's own proposal for the frame height is not taken for the height")
+    func frameProposalIgnored() async throws {
+        let (window, sv, tv, maxY) = try await staged(sections: 80)
+        step(window, sv, to: maxY * 0.5)
+        let height = tv.baseContentHeight
+        let frameHeight = tv.frame.height
+        tv.setFrameSize(NSSize(width: tv.frame.width, height: frameHeight - 4000))
+        #expect(abs(tv.baseContentHeight - height) <= 0.5)
+        #expect(abs(tv.frame.height - frameHeight) <= 0.5)
+        tv.setFrameSize(NSSize(width: tv.frame.width, height: frameHeight + 9000))
+        #expect(abs(tv.baseContentHeight - height) <= 0.5)
+        #expect(abs(tv.frame.height - frameHeight) <= 0.5)
+        window.close()
+    }
+
+    @Test("paragraphs sit where a full layout puts them at every scroll step")
+    func scrollKeepsPositions() async throws {
+        let (window, sv, tv, maxY) = try await staged()
+        let tops = try paragraphTops(tv)
+        var worst: CGFloat = 0
+        var checked = 0
+        var y: CGFloat = 0
+        // Down in steps shorter than the viewport, then back up from the middle.
+        for _ in 0..<60 {
+            y = min(y + 180, maxY * 0.6)
+            step(window, sv, to: y)
+            if let offset = viewportOffsetFromFullLayout(tv, tops) { worst = max(worst, abs(offset)); checked += 1 }
+        }
+        for _ in 0..<30 {
+            y = max(y - 180, 0)
+            step(window, sv, to: y)
+            if let offset = viewportOffsetFromFullLayout(tv, tops) { worst = max(worst, abs(offset)); checked += 1 }
+        }
+        #expect(checked > 60)
+        #expect(worst <= 0.5)
+        window.close()
+    }
+
+    @Test("typing in the middle and at the end after a far scroll keeps the height exact, without a full layout")
+    func typingAfterFarScroll() async throws {
+        let (window, sv, tv, maxY) = try await staged()
+
+        // Middle.
+        step(window, sv, to: maxY * 0.6)
+        for _ in 0..<5 { step(window, sv, to: sv.contentView.bounds.origin.y + 120) }
+        var before = tv.baseContentHeight
+        var fullLayouts = tv.fullLayoutPassCount
+        var index = tv.characterIndexForInsertion(at: NSPoint(x: 200, y: tv.visibleRect.midY))
+        tv.setSelectedRange(NSRange(location: index, length: 0))
+        tv.insertText("x", replacementRange: tv.selectedRange())
+        tv.insertText("\n\nA new paragraph in the middle.\n\nAnd one more.\n\n", replacementRange: tv.selectedRange())
+        #expect(tv.fullLayoutPassCount == fullLayouts)
+        #expect(tv.baseContentHeight > before + 20)
+        window.displayIfNeeded()
+        await LayoutWorkHost.spin(0.3)
+        #expect(tv.fullLayoutPassCount == fullLayouts)
+        #expect(abs(tv.baseContentHeight - LayoutWorkHost.fullMeasure(tv)) <= 0.5)
+
+        // End.
+        let bottom = tv.scrollableContentHeight - sv.contentView.bounds.height
+        step(window, sv, to: bottom)
+        await LayoutWorkHost.spin(0.1)
+        before = tv.baseContentHeight
+        fullLayouts = tv.fullLayoutPassCount
+        index = (tv.string as NSString).length
+        tv.setSelectedRange(NSRange(location: index, length: 0))
+        tv.insertText("A line at the very end.\n\nAnd another.\n\nAnd a third one, so it grows.", replacementRange: tv.selectedRange())
+        #expect(tv.fullLayoutPassCount == fullLayouts)
+        #expect(tv.baseContentHeight > before + 20)
+        window.displayIfNeeded()
+        await LayoutWorkHost.spin(0.3)
+        #expect(tv.fullLayoutPassCount == fullLayouts)
+        #expect(abs(tv.baseContentHeight - LayoutWorkHost.fullMeasure(tv)) <= 0.5)
+        window.close()
+    }
+
+    @Test("a height change that does not come from typing is measured within the turn")
+    func attributeChangeMeasured() async throws {
+        let (window, sv, tv, maxY) = try await staged(sections: 80)
+        step(window, sv, to: maxY * 0.4)
+        let before = tv.baseContentHeight
+        let index = tv.characterIndexForInsertion(at: NSPoint(x: 200, y: tv.visibleRect.midY))
+        let storage = try #require(tv.textStorage)
+        let paragraph = (storage.string as NSString).paragraphRange(for: NSRange(location: index, length: 0))
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacingBefore = 300
+        storage.beginEditing()
+        storage.addAttribute(.paragraphStyle, value: style, range: paragraph)
+        storage.endEditing()
+        #expect(!tv.heightIsCurrent)
+        window.displayIfNeeded()
+        await LayoutWorkHost.spin(0.2)
+        #expect(tv.heightIsCurrent)
+        #expect(tv.baseContentHeight > before + 250)
+        #expect(abs(tv.baseContentHeight - LayoutWorkHost.fullMeasure(tv)) <= 0.5)
+        window.close()
+    }
+
+    /// A long document, with tables wider than the text column when asked.
+    private func longDocument(wideTables: Bool) -> String {
+        var out = ""
+        var i = 0
+        while out.utf8.count < 300_000 {
+            out += "## Section \(i)\n\nParagraph \(i) with *some emphasis*, a `code span` and **bold words** that runs on for a while so it wraps across a couple of lines in the editor window.\n\n"
+            out += "- item one \(i)\n- item two with [a link](https://example.com/\(i))\n- item three\n\n"
+            if wideTables, i % 5 == 0 {
+                let cells = (0..<14).map { "column \($0) of row \(i) with text" }
+                out += "| " + cells.joined(separator: " | ") + " |\n"
+                out += "|" + String(repeating: "---|", count: cells.count) + "\n"
+                out += "| " + cells.joined(separator: " | ") + " |\n\n"
+            }
+            i += 1
+        }
+        return out
+    }
+
+    @Test("Return at the top of a long document keeps the height exact and the end reachable",
+          arguments: [false, true])
+    func returnAtTop(wideTables: Bool) async throws {
+        let model = LayoutWorkHost.Model(longDocument(wideTables: wideTables))
+        let (window, sv, tv, _) = try await LayoutWorkHost.stage(model)
+        window.displayIfNeeded()
+        await LayoutWorkHost.spin(0.5)
+        #expect(tv.heightIsCurrent)
+        let before = tv.baseContentHeight
+
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        for _ in 0..<3 {
+            tv.insertText("\n", replacementRange: tv.selectedRange())
+            window.displayIfNeeded()
+        }
+        #expect(tv.baseContentHeight > before)
+        await LayoutWorkHost.spin(0.5)
+        #expect(tv.heightIsCurrent)
+        #expect(abs(tv.baseContentHeight - LayoutWorkHost.fullMeasure(tv)) <= 0.5)
+
+        // The frame holds the whole document, so the scroll view lets its end into view.
+        step(window, sv, to: tv.scrollableContentHeight)
+        await LayoutWorkHost.spin(0.3)
+        let trueHeight = LayoutWorkHost.fullMeasure(tv)
+        #expect(abs(tv.baseContentHeight - trueHeight) <= 0.5)
+        #expect(tv.frame.height >= trueHeight)
+        #expect(tv.visibleRect.maxY >= trueHeight - 0.5)
+        #expect(model.text.hasPrefix("\n\n\n## Section 0"))
+        window.close()
+    }
+}
