@@ -4,15 +4,25 @@ import MlisbKit
 import Observation
 
 /// Feeds the engine's synchronous diagram hook from the async `RenderService`:
-/// a miss returns nil and starts a render; `version` changes when results land.
-@MainActor @Observable final class DiagramStore {
+/// a miss returns nil and starts a render; the `Diagrams` that asked for it are told when it lands.
+@MainActor final class DiagramStore {
     static let shared = DiagramStore()
 
-    private(set) var version = 0
+    typealias Render = (DiagramLanguage, String, DiagramTheme) async throws -> Data
 
     private struct Key: Hashable { let language: DiagramLanguage; let theme: DiagramTheme; let source: String }
-    @ObservationIgnored private var images: [Key: NSImage] = [:]
-    @ObservationIgnored private var pending: Set<Key> = []
+    struct Request: Hashable { let language: DiagramLanguage; let source: String }
+    private var images: [Key: NSImage] = [:]
+    private var pending: Set<Key> = []
+    private var finished: Set<Request> = []
+    private let observers = NSHashTable<Diagrams>.weakObjects()
+    private let render: Render
+
+    init(render: @escaping Render = { try await RenderService.shared.render($0, source: $1, theme: $2).pdf }) {
+        self.render = render
+    }
+
+    fileprivate func add(_ observer: Diagrams) { observers.add(observer) }
 
     func image(language: String, source: String) -> NSImage? {
         guard let language = DiagramLanguage(rawValue: language.lowercased()) else { return nil }
@@ -23,15 +33,20 @@ import Observation
         Task {
             let image: NSImage?
             do {
-                image = NSImage(data: try await RenderService.shared.render(language, source: source, theme: key.theme).pdf)
+                image = NSImage(data: try await render(language, source, key.theme))
             } catch {
                 image = Self.errorImage("\(language.rawValue): \(error.localizedDescription)")
             }
             if images.count > 200 { images.removeAll() }
             images[key] = image
             pending.remove(key)
+            finished.insert(Request(language: language, source: source))
             // One restyle for a burst of renders, not one per diagram.
-            if pending.isEmpty { version += 1 }
+            if pending.isEmpty {
+                let done = finished
+                finished = []
+                for observer in observers.allObjects { observer.landed(done) }
+            }
         }
         return nil
     }
@@ -49,13 +64,33 @@ import Observation
     }
 }
 
-struct Diagrams: DiagramRenderer {
-    // The engine styles on the main thread only.
-    func image(language: String, source: String) -> NSImage? {
-        MainActor.assumeIsolated { DiagramStore.shared.image(language: language, source: source) }
+/// One per editor. Its fingerprint changes only when a diagram this editor asked for lands,
+/// so a render finishing for another document does not restyle this one.
+@MainActor @Observable final class Diagrams: DiagramRenderer, @unchecked Sendable {
+    private(set) var epoch = 0
+    @ObservationIgnored private var requested: Set<DiagramStore.Request> = []
+    @ObservationIgnored private let store: DiagramStore
+
+    init(store: DiagramStore = .shared) {
+        self.store = store
+        store.add(self)
     }
 
-    func fingerprint() -> AnyHashable {
-        MainActor.assumeIsolated { DiagramStore.shared.version }
+    fileprivate func landed(_ done: Set<DiagramStore.Request>) {
+        if !requested.isDisjoint(with: done) { epoch += 1 }
+    }
+
+    // The engine styles on the main thread only.
+    nonisolated func image(language: String, source: String) -> NSImage? {
+        MainActor.assumeIsolated {
+            if let known = DiagramLanguage(rawValue: language.lowercased()) {
+                requested.insert(DiagramStore.Request(language: known, source: source))
+            }
+            return store.image(language: language, source: source)
+        }
+    }
+
+    nonisolated func fingerprint() -> AnyHashable {
+        MainActor.assumeIsolated { epoch }
     }
 }

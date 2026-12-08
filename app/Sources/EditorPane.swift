@@ -17,6 +17,7 @@ struct EditorPane: View {
     @State private var lineDigits = 1
     @State private var showFind = false
     @State private var inspectorShown: Bool
+    @State private var diagrams = Diagrams()
     @Environment(\.openWindow) private var openWindow
 
     init(document: Document, showInWorkspace: @escaping (URL) -> Bool = { _ in false }, isShown: Bool = true) {
@@ -34,7 +35,7 @@ struct EditorPane: View {
 
     var body: some View {
         // Read here so a finished diagram render re-runs the editor update.
-        let _ = DiagramStore.shared.version
+        let _ = diagrams.epoch
         GeometryReader { geometry in
             editor(width: geometry.size.width)
         }
@@ -88,7 +89,7 @@ struct EditorPane: View {
     private func editor(width: CGFloat) -> NativeTextViewWrapper {
         var config = MarkdownEditorConfiguration.default
         config.services.syntaxHighlighter = Self.highlighter
-        config.services.diagrams = Diagrams()
+        config.services.diagrams = diagrams
         config.services.images = LocalImages(folder: document.url.deletingLastPathComponent())
         config.services.bus = bus.engineBus
         config.services.latex = Self.latex
