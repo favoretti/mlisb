@@ -199,9 +199,79 @@ final class ReviewOverlay: EditorOverlay {
     /// Left edge of the change bars, just left of the text.
     static func barX(_ textOrigin: NSPoint) -> CGFloat { max(2, textOrigin.x - 8) }
 
+    /// What to draw of one change inside a character span.
+    struct Part: Equatable {
+        let change: TextChange
+        /// The change's range, trimmed and clipped to the span; zero-length for a removal.
+        let range: NSRange
+        /// The changed words inside the span, or nil to tint the whole `range`.
+        let words: [NSRange]?
+    }
+
+    /// The parts of `changes` (sorted, disjoint) that touch `span`. `trim` shortens a change's range before it is clipped.
+    static func visibleParts(of changes: [TextChange], in span: NSRange,
+                             trimming trim: (NSRange) -> NSRange = { $0 }) -> [Part] {
+        var low = 0, high = changes.count
+        while low < high {
+            let mid = (low + high) / 2
+            if NSMaxRange(changes[mid].range) >= span.location { high = mid } else { low = mid + 1 }
+        }
+        var out: [Part] = []
+        for change in changes[low...] {
+            if change.range.location > NSMaxRange(span) { break }
+            switch change.kind {
+            case .removed:
+                out.append(Part(change: change, range: NSRange(location: change.range.location, length: 0), words: nil))
+            case .added, .modified:
+                let range = NSIntersectionRange(trim(change.range), span)
+                guard range.length > 0 else { continue }
+                let words = change.kind == .modified && !change.wordRanges.isEmpty ? clip(change.wordRanges, to: span) : nil
+                out.append(Part(change: change, range: range, words: words))
+            }
+        }
+        return out
+    }
+
+    /// The parts of sorted, disjoint `ranges` inside `span`.
+    private static func clip(_ ranges: [NSRange], to span: NSRange) -> [NSRange] {
+        var low = 0, high = ranges.count
+        while low < high {
+            let mid = (low + high) / 2
+            if NSMaxRange(ranges[mid]) > span.location { high = mid } else { low = mid + 1 }
+        }
+        var out: [NSRange] = []
+        for range in ranges[low...] {
+            if range.location >= NSMaxRange(span) { break }
+            let part = NSIntersectionRange(range, span)
+            if part.length > 0 { out.append(part) }
+        }
+        return out
+    }
+
+    /// The characters laid out within `rect` (text view coordinates), a fragment more on each side.
+    private func characterSpan(of rect: NSRect, in layout: NSTextLayoutManager, origin: NSPoint, length: Int) -> NSRange {
+        guard let content = layout.textContentManager else { return NSRange(location: 0, length: length) }
+        func offset(_ location: NSTextLocation) -> Int { content.offset(from: content.documentRange.location, to: location) }
+        func fragment(at y: CGFloat) -> NSTextLayoutFragment? { layout.textLayoutFragment(for: CGPoint(x: 0, y: max(0, y - origin.y))) }
+        var start = 0, end = length
+        if let top = fragment(at: rect.minY) {
+            start = offset(top.rangeInElement.location)
+            let above = top.layoutFragmentFrame.minY + origin.y - 1
+            if above >= origin.y, let before = fragment(at: above) { start = offset(before.rangeInElement.location) }
+        }
+        if let bottom = fragment(at: rect.maxY) {
+            end = offset(bottom.rangeInElement.endLocation)
+            if let after = fragment(at: bottom.layoutFragmentFrame.maxY + origin.y + 1) { end = offset(after.rangeInElement.endLocation) }
+        }
+        start = min(max(0, start), length)
+        return NSRange(location: start, length: max(start, min(end, length)) - start)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard let textView, let layout = textView.textLayoutManager, let content = layout.textContentManager else { return }
-        let string = textView.string as NSString
+        guard let textView, let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let storage = textView.textStorage else { return }
+        let string = storage.mutableString as NSString
+        let length = string.length
         let origin = textView.textContainerOrigin
 
         func rects(_ range: NSRange) -> [CGRect] {
@@ -218,19 +288,22 @@ final class ReviewOverlay: EditorOverlay {
         }
         // The segment of a trailing newline would stretch to the margin.
         func trimmed(_ range: NSRange) -> NSRange {
-            var r = range.clamped(to: string.length)
+            var r = range.clamped(to: length)
             while r.length > 1, [10, 13].contains(string.character(at: NSMaxRange(r) - 1)) { r.length -= 1 }
             return r
         }
 
+        var area = dirtyRect.intersection(visibleRect)
+        if area.isNull || area.isEmpty { area = dirtyRect }
+        let span = characterSpan(of: area, in: layout, origin: origin, length: length)
         let barX = Self.barX(origin)
-        for change in changes {
-            switch change.kind {
+        for part in Self.visibleParts(of: changes, in: span, trimming: trimmed) {
+            switch part.change.kind {
             case .removed:
-                let at = min(change.range.location, string.length)
-                guard at > 0 || string.length > 0 else { continue }
+                let at = min(part.range.location, length)
+                guard at > 0 || length > 0 else { continue }
                 let y: CGFloat?
-                if at < string.length {
+                if at < length {
                     y = rects(NSRange(location: at, length: 1)).first?.minY
                 } else {
                     y = rects(NSRange(location: at - 1, length: 1)).last?.maxY
@@ -239,14 +312,13 @@ final class ReviewOverlay: EditorOverlay {
                 NSColor.systemRed.setFill()
                 NSRect(x: barX, y: y - 1, width: 8, height: 2).fill()
             case .added, .modified:
-                let color = change.kind == .added ? NSColor.systemGreen : NSColor.systemOrange
-                let block = rects(trimmed(change.range))
+                let color = part.change.kind == .added ? NSColor.systemGreen : NSColor.systemOrange
+                let block = rects(part.range)
                 guard let top = block.map(\.minY).min(), let bottom = block.map(\.maxY).max() else { continue }
                 color.setFill()
                 NSRect(x: barX, y: top, width: 3, height: bottom - top).fill()
                 color.withAlphaComponent(0.18).setFill()
-                let tinted = change.kind == .modified && !change.wordRanges.isEmpty
-                    ? change.wordRanges.flatMap { rects($0.clamped(to: string.length)) } : block
+                let tinted = part.words.map { $0.flatMap(rects) } ?? block
                 tinted.forEach { $0.fill() }
             }
         }
