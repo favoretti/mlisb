@@ -83,6 +83,9 @@ struct TextStylingService {
 
         let styleT0 = DispatchTime.now().uptimeNanoseconds
         let text = sourceText ?? textView.string
+        // mlisb: a large selection reveals only at its end paragraph.
+        let revealSelection = selection.map { MarkdownDetection.revealRange(for: $0, in: text as NSString) }
+        let caretLocation = (selection != nil && revealSelection != selection) ? revealSelection!.location : caretLocation
         let styledRanges: [StyledRange]
         switch content {
         case .all:
@@ -92,7 +95,7 @@ struct TextStylingService {
                 fontSize: baseFont.pointSize,
                 layoutBridge: layoutBridge,
                 caretLocation: caretLocation,
-                selection: selection,
+                selection: revealSelection,
                 activeTokenIndices: activeTokenIndices,
                 wikiLinkIDProvider: wikiLinkIDProvider,
                 precomputedTokens: precomputedTokens,

@@ -562,8 +562,9 @@ extension NativeTextViewCoordinator {
         // when only the selection SPAN changes (shift-extend keeps the
         // anchor put). Cheap gate: only spans whose paragraphs contain a
         // task-marker prefix matter — plain selections never trigger.
-        let paragraphsTouchRevealSyntax: (NSRange?) -> Bool = { range in
-            guard let range, range.length > 0 else { return false }
+        let paragraphsTouchRevealSyntax: (NSRange?) -> Bool = { rawRange in
+            guard let rawRange, rawRange.length > 0 else { return false }
+            let range = MarkdownDetection.revealRange(for: rawRange, in: nsText)  // mlisb
             let clamped = NSIntersectionRange(range, NSRange(location: 0, length: nsText.length))
             guard clamped.length > 0 else { return false }
             let span = nsText.paragraphRange(for: clamped)
@@ -603,9 +604,14 @@ extension NativeTextViewCoordinator {
             // ones. Gated on the probe so plain selections never widen the
             // scope beyond the caret paragraphs.
             for span in [previousSelectedRange, selRange] where paragraphsTouchRevealSyntax(span) {
-                guard let span else { continue }
+                guard let span = span.map({ MarkdownDetection.revealRange(for: $0, in: nsText) }) else { continue }  // mlisb
                 let clamped = NSIntersectionRange(span, NSRange(location: 0, length: nsText.length))
                 if clamped.length > 0 { paragraphCandidates.append(nsText.paragraphRange(for: clamped)) }
+            }
+            // mlisb: a large selection's reveal paragraph restyles whether or not it holds task syntax.
+            for span in [previousSelectedRange, selRange] {
+                guard let span, span.length > MarkdownDetection.largeSelectionLength else { continue }
+                paragraphCandidates.append(MarkdownDetection.revealRange(for: span, in: nsText))
             }
             // Latex/imageEmbed tokens only inside the caret/previous-caret
             // paragraphs (binary-searched); the rendered↔raw flip of a token
@@ -626,6 +632,7 @@ extension NativeTextViewCoordinator {
                 currentActiveTokenIndices: activeTokenIndices,
                 previousActiveTokenIndices: previousActiveTokenIndices
             ))
+            selectionRestyleCandidateCount = paragraphCandidates.count  // mlisb: test seam
             PerfTrace.measure("selRestyle") {
                 restyleTextView(tv, paragraphCandidates: paragraphCandidates, tokens: tokens,
                                 classified: parsed.classified, blocks: parsed.blocks)

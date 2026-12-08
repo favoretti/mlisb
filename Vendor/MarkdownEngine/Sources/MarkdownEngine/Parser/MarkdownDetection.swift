@@ -11,6 +11,17 @@ import Foundation
 
 enum MarkdownDetection {
 
+    // mlisb: selections longer than this reveal syntax only in the paragraph
+    // holding their last character, so the restyle stays O(paragraph).
+    static let largeSelectionLength = 20_000
+
+    static func revealRange(for selection: NSRange, in text: NSString) -> NSRange {
+        guard selection.length > largeSelectionLength, selection.location != NSNotFound,
+              text.length > 0 else { return selection }
+        let last = min(max(selection.location, NSMaxRange(selection) - 1), text.length - 1)
+        return text.paragraphRange(for: NSRange(location: last, length: 0))
+    }
+
     // MARK: - Active Token Indices
 
     static func computeActiveTokenIndices(
@@ -24,6 +35,7 @@ enum MarkdownDetection {
         // Read-only mode (no caret) hides all tokens regardless of any trailing selection.
         if suppressed { return [] }
         var indices: Set<Int> = []
+        let selectionRange = revealRange(for: selectionRange, in: text)  // mlisb
         let caretLocation = selectionRange.location
         for (index, token) in tokens.enumerated() {
             let start = token.range.location

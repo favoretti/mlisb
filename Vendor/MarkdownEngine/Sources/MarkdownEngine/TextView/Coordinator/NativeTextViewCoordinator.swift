@@ -227,6 +227,9 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     /// change, textDidChange). Pure function of (version, selection, suppressed).
     var activeTokenMemo: (version: UInt64, selection: NSRange, suppressed: Bool, result: Set<Int>)?
 
+    /// mlisb: paragraph candidates of the last selection-change restyle (test seam).
+    var selectionRestyleCandidateCount = 0
+
     /// Display-text length after the previous textDidChange — yields the edit's
     /// length delta without retaining the previous text.
     var previousDisplayLength: Int = -1
