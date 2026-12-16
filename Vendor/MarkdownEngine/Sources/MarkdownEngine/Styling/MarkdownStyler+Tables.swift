@@ -508,6 +508,37 @@ extension MarkdownStyler {
         }
     }
 
+    // MARK: - Writing direction
+
+    /// mlisb: one direction for the whole table, from the letters outside code spans: right to
+    /// left when most of them are. Left to each cell, the direction follows the cell's first
+    /// letter, and an English sentence that opens with a Hebrew quote is laid out backwards.
+    static func tableWritingDirection(_ table: ParsedTable) -> NSWritingDirection {
+        var rightToLeft = 0
+        var leftToRight = 0
+        for row in [table.header] + table.rows {
+            for text in row {
+                var inCode = false
+                for scalar in text.unicodeScalars {
+                    if scalar == "`" { inCode.toggle(); continue }
+                    guard !inCode, scalar.properties.isAlphabetic else { continue }
+                    if isRightToLeft(scalar) { rightToLeft += 1 } else { leftToRight += 1 }
+                }
+            }
+        }
+        return rightToLeft > leftToRight ? .rightToLeft : .leftToRight
+    }
+
+    /// The blocks whose letters have bidi class R or AL.
+    private static func isRightToLeft(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF:
+            return true
+        default:
+            return false
+        }
+    }
+
     // MARK: - Inline-formatted cell strings
 
     /// `<br>` → a real newline. A GFM row IS one source line, so `<br>` is the
@@ -812,6 +843,7 @@ extension MarkdownStyler {
         }
 
         let alignments = table.alignments
+        let writingDirection = tableWritingDirection(table)
         let headerFill = mutedColor(alpha: 0.08)
 
         // Flipped image so AppKit handles the y-flip; a manual transform mirror would flip glyphs too.
@@ -865,6 +897,7 @@ extension MarkdownStyler {
                 case .right:  paragraph.alignment = .right
                 }
                 paragraph.lineBreakMode = .byWordWrapping
+                paragraph.baseWritingDirection = writingDirection
                 let aligned = NSMutableAttributedString(attributedString: s)
                 aligned.addAttribute(
                     .paragraphStyle,

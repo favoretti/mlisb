@@ -6,6 +6,12 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A table that mixes left-to-right and right-to-left text reads in the right order. An English
+  cell that opens with a Hebrew or Arabic quote was laid out right to left, with its brackets and
+  words out of place. The table now takes one direction from all of its text.
+
 ## [0.1.22] - 2026-12-08
 
 0.1.21 was tagged but never published; its changes are here.
