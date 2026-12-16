@@ -6,6 +6,8 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.1.23] - 2026-12-16
+
 ### Fixed
 
 - A table that mixes left-to-right and right-to-left text reads in the right order. An English
@@ -310,7 +312,8 @@ First release.
 - Settings for text size and line width.
 - Automatic updates, a Homebrew cask, and third-party license notices in the About window.
 
-[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.22...HEAD
+[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.23...HEAD
+[0.1.23]: https://github.com/favoretti/mlisb/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/favoretti/mlisb/compare/v0.1.20...v0.1.22
 [0.1.20]: https://github.com/favoretti/mlisb/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/favoretti/mlisb/compare/v0.1.18...v0.1.19
