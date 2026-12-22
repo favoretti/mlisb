@@ -619,9 +619,12 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             textView.textContainerInset = desiredTextInset
         }
         // mlisb: tables are laid out for the column plus this room, so re-render them when it changes.
-        if abs(textView.configuration.wideTableOverflow - configuration.wideTableOverflow) > 0.5 {
+        if abs(textView.configuration.wideTableOverflow - configuration.wideTableOverflow) > 0.5
+            || abs(textView.configuration.wideTableLeadingOverflow - configuration.wideTableLeadingOverflow) > 0.5 {
             textView.configuration.wideTableOverflow = configuration.wideTableOverflow
             context.coordinator.configuration.wideTableOverflow = configuration.wideTableOverflow
+            textView.configuration.wideTableLeadingOverflow = configuration.wideTableLeadingOverflow
+            context.coordinator.configuration.wideTableLeadingOverflow = configuration.wideTableLeadingOverflow
             textView.wideTableOverflowDidChange()
             (textView.superview as? NativeTextViewContainer)?.restack(propagateWidth: true)
         }

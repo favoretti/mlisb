@@ -532,11 +532,17 @@ extension NativeTextView {
                                         y: textContainerOrigin.y + anchorRect.minY)
             let anchorInHost = convert(anchorTopLeft, to: host)
             let columnLeft = breakout ? anchorInHost.x - hostBounds.minX : anchorTopLeft.x
+            // mlisb: the room beside the column, on both sides, and the table centred in it when it fits.
+            let column = pinnedTextWidth ?? containerWidth
+            let room = MarkdownStyler.wideTableRoom(configuration)
             let overlayFrame: NSRect = breakout
                 ? NSRect(x: hostBounds.minX, y: anchorInHost.y, width: hostBounds.width, height: totalHeight)
-                : NSRect(x: columnLeft, y: anchorTopLeft.y, width: (pinnedTextWidth ?? containerWidth) + configuration.wideTableOverflow, height: totalHeight)  // mlisb
+                : NSRect(x: columnLeft - room.leading, y: anchorTopLeft.y, width: column + room.total, height: totalHeight)
             // Breakout: table starts at the text column's left edge; the left margin is scrollable space.
-            let leftContentInset: CGFloat = breakout ? max(0, columnLeft) : 0
+            let leftContentInset: CGFloat = breakout
+                ? max(0, columnLeft)
+                : MarkdownStyler.wideTableLeftInset(width: image.size.width, column: column,
+                                                    leading: room.leading, total: room.total)
 
             if let existing = wideTableOverlays[sourceID] {
                 if !existing.frame.equalTo(overlayFrame) {

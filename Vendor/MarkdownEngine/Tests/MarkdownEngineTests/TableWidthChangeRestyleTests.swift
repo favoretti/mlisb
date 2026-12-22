@@ -1014,6 +1014,48 @@ struct TableWidthChangeRestyleTests {
         #expect(abs(overlay.frame.width - 500) <= 1)
     }
 
+    // mlisb
+    @Test("A table too wide for the column also uses the left margin, centred on the column")
+    func wideTableUsesBothMarginsCentred() throws {
+        let harness = try Harness(source: Self.wrappingTable, horizontalTextInset: 300)
+        defer { harness.close() }
+        let coordinator = try #require(harness.textView.delegate as? NativeTextViewCoordinator)
+        coordinator.configuration.wideTableOverflow = 200
+        harness.textView.configuration.wideTableOverflow = 200
+        coordinator.configuration.wideTableLeadingOverflow = 200
+        harness.textView.configuration.wideTableLeadingOverflow = 200
+        harness.textView.wideTableOverflowDidChange()
+        Harness.drain(mode: .default, duration: 0.2)
+
+        let table = try #require(Harness.renderedTable(in: harness.textView))
+        #expect(table.bounds.width > 500 && table.bounds.width <= 701)
+        let overlay = try #require(harness.textView.wideTableOverlays.values.first)
+        let columnLeft = harness.textView.textContainerOrigin.x
+        #expect(abs(overlay.frame.minX - (columnLeft - 200)) <= 1)
+        #expect(abs(overlay.frame.width - 700) <= 1)
+        // Centred on the 300pt column: as much of the table left of it as right of it.
+        let tableLeft = overlay.frame.minX + overlay.leftContentInset
+        #expect(abs((columnLeft - tableLeft) - (tableLeft + table.bounds.width - (columnLeft + 300))) <= 1)
+
+        let frames = harness.textView.renderedBlockFrames(in: NSRange(location: 0, length: harness.textView.string.utf16.count))
+        let picture = try #require(frames.first?.frame)
+        #expect(abs(picture.minX - tableLeft) <= 1)
+    }
+
+    // mlisb
+    @Test("A wide table is centred on the column while it fits the room beside it, and starts at its left end when it scrolls")
+    func wideTableLeftInset() {
+        func inset(_ width: CGFloat, leading: CGFloat = 200, trailing: CGFloat = 200) -> CGFloat {
+            MarkdownStyler.wideTableLeftInset(width: width, column: 300, leading: leading, total: leading + trailing)
+        }
+        #expect(inset(450) == 125)
+        #expect(inset(700) == 0)
+        #expect(inset(900) == 0)
+        // A narrower right margin pushes the table left, so it still ends inside the room.
+        #expect(inset(450, trailing: 50) == 100)
+        #expect(inset(450, leading: 0) == 0)
+    }
+
     @Test("An animated resize measures the full height once the width settles")
     func animatedResizeSettles() throws {
         let harness = try Harness(source: Self.manyTables)

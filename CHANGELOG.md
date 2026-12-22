@@ -6,6 +6,12 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A table too wide for the text uses the free space on both sides of it, centred on the text, before
+  its cells wrap or it scrolls. It used only the space on the right, so a wide table could scroll
+  next to an empty left margin. With line numbers shown, it still uses only the right side.
+
 ### Fixed
 
 - A link in a table shows only its text, as in the rest of the document. It showed its whole

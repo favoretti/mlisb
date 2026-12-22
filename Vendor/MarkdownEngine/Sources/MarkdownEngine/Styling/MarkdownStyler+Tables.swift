@@ -387,8 +387,8 @@ extension MarkdownStyler {
                 parsed: parsed,
                 ctx: ctx,
                 appearance: renderAppearance,
-                // mlisb: a table that needs it may use the free margin before its cells wrap or it scrolls.
-                availableWidth: containerWidth + ctx.configuration.wideTableOverflow
+                // mlisb: a table that needs it may use the free margins before its cells wrap or it scrolls.
+                availableWidth: containerWidth + wideTableRoom(ctx.configuration).total
             )
             if rendered { renderedCount += 1 }
             let imageBounds = CGRect(x: 0, y: 0, width: image.size.width, height: image.size.height)
@@ -935,6 +935,23 @@ extension MarkdownStyler {
     }
 
     // MARK: - Scrollable table helpers
+
+    /// mlisb: the margins a table too wide for the text column may run into. The left one is used
+    /// only beside the right one, which is what puts the view in the mode that has room to spare.
+    static func wideTableRoom(_ configuration: MarkdownEditorConfiguration) -> (leading: CGFloat, total: CGFloat) {
+        let trailing = configuration.wideTableOverflow
+        guard configuration.readingWidth == nil, trailing > 0.5 else { return (0, trailing) }
+        let leading = max(0, configuration.wideTableLeadingOverflow)
+        return (leading, leading + trailing)
+    }
+
+    /// mlisb: where a table of `width` starts, measured from the left end of the room it may use:
+    /// centred on the column when it fits that room, at its left end when it scrolls.
+    static func wideTableLeftInset(width: CGFloat, column: CGFloat, leading: CGFloat, total: CGFloat) -> CGFloat {
+        let room = column + total
+        guard width < room else { return 0 }
+        return min(max(0, leading - (width - column) / 2), room - width)
+    }
 
     /// Container width with fallback chain for "styler runs before layout" case.
     static func effectiveContainerWidth(for ctx: StylingContext) -> CGFloat {
