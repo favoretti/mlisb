@@ -132,6 +132,8 @@ It adds one hook, keeps everything else in the file and saves the old file next 
 - **Paragraphs wrap to the window**, as on GitHub, even when the file was wrapped by hand. The file
   keeps its own line breaks, and Source Mode shows them.
 - **Wide tables and code blocks** spread into the free space beside the text before they wrap or scroll.
+  A table uses the margins on both sides, centred on the text (only the right one while line numbers
+  are shown); a code block uses the right one.
 - **The full path** of the open file is in the title bar.
 - **Saves by itself**, one second after you stop typing, in place.
 - **Tabs your way.** A newly opened file becomes a tab or its own window, and the tabs sit across the

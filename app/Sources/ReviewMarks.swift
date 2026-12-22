@@ -349,7 +349,9 @@ final class ReviewOverlay: EditorOverlay {
                 let block = marks([part.range])
                 guard let top = block.map(\.minY).min(), let bottom = block.map(\.maxY).max() else { continue }
                 color.setFill()
-                NSRect(x: barX, y: top, width: 3, height: bottom - top).fill()
+                // A wide table can start left of the text; the bar stays clear of it.
+                let x = max(2, min(barX, (block.map(\.minX).min() ?? barX) - 8))
+                NSRect(x: x, y: top, width: 3, height: bottom - top).fill()
                 color.withAlphaComponent(0.18).setFill()
                 let tinted = part.words.map(marks) ?? block
                 tinted.forEach { $0.fill() }

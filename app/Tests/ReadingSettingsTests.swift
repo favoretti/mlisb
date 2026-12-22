@@ -37,4 +37,11 @@ final class ReadingSettingsTests: XCTestCase {
             XCTAssertEqual(1000 - inset + ReadingSettings.wideOverflow(inset: inset), 1000 - ReadingSettings.sidePadding)
         }
     }
+
+    func testWideTablesReachTheLeftPaddingUnlessLineNumbersAreShown() {
+        let inset = ReadingSettings.sideInset(paneWidth: 1400, width: .medium)
+        XCTAssertEqual(inset - ReadingSettings.wideLeadingOverflow(inset: inset, gutter: 0), ReadingSettings.sidePadding)
+        XCTAssertEqual(ReadingSettings.wideLeadingOverflow(inset: inset, gutter: 20), 0)
+        XCTAssertEqual(ReadingSettings.wideLeadingOverflow(inset: ReadingSettings.sidePadding, gutter: 0), 0)
+    }
 }

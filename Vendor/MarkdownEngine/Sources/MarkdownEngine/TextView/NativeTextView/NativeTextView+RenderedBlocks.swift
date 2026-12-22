@@ -37,7 +37,15 @@ public extension NSTextView {
                 guard !line.isNull else { return }
                 let bounds = (storage.attribute(.latexBounds, at: anchor.location, effectiveRange: nil) as? NSValue)?
                     .rectValue ?? CGRect(origin: .zero, size: image.size)
-                let x = origin.x + line.minX
+                var x = origin.x + line.minX
+                // mlisb: a wide table may start left of the column, as its overlay places it.
+                if let native = self as? NativeTextView,
+                   storage.attribute(.scrollableBlockNaturalWidth, at: anchor.location, effectiveRange: nil) != nil {
+                    let room = MarkdownStyler.wideTableRoom(native.configuration)
+                    let column = native.pinnedTextWidth ?? native.textContainer?.size.width ?? bounds.width
+                    x += MarkdownStyler.wideTableLeftInset(width: bounds.width, column: column,
+                                                           leading: room.leading, total: room.total) - room.leading
+                }
                 var frame = CGRect(x: x, y: origin.y + line.minY + (line.height - bounds.height) / 2,
                                    width: bounds.width, height: bounds.height)
                 if storage.attribute(.scrollableBlockNaturalWidth, at: anchor.location, effectiveRange: nil) != nil {

@@ -18,6 +18,11 @@ enum ReadingSettings {
 
     /// Room wide blocks reach past the column's right edge, out to the side padding; the gutter is on the left.
     static func wideOverflow(inset: CGFloat) -> CGFloat { inset - sidePadding }
+
+    /// Room they reach past the column's left edge. None beside line numbers, which sit right of that margin.
+    static func wideLeadingOverflow(inset: CGFloat, gutter: CGFloat) -> CGFloat {
+        gutter > 0 ? 0 : max(0, inset - sidePadding)
+    }
 }
 
 enum LineWidth: String, CaseIterable, Identifiable {

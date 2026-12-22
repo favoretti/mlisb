@@ -104,6 +104,7 @@ struct EditorPane: View {
         let inset = ReadingSettings.sideInset(paneWidth: width, width: lineWidth, gutter: gutter)
         config.textInsets = TextInsets(horizontal: inset, vertical: 12)
         config.wideTableOverflow = ReadingSettings.wideOverflow(inset: inset)
+        config.wideTableLeadingOverflow = ReadingSettings.wideLeadingOverflow(inset: inset, gutter: gutter)
         // Nothing may change what the user typed.
         config.lists.arrowReplacementEnabled = false
         config.spellChecking.automaticQuoteSubstitution = false
