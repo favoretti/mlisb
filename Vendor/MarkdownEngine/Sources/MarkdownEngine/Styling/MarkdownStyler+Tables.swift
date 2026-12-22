@@ -597,7 +597,7 @@ extension MarkdownStyler {
         return NSFont(descriptor: baseDescriptor.withSymbolicTraits(traits), size: pointSize) ?? current
     }
 
-    /// Walk the inline AST into marker-stripped runs; LaTeX as attachments, links/embeds emitted raw.
+    /// Walk the inline AST into marker-stripped runs; LaTeX as attachments, links as their text, images raw.
     private static func appendInlineCell(
         _ nodes: [InlineNode],
         in ns: NSString,
@@ -667,9 +667,17 @@ extension MarkdownStyler {
                 } else {
                     appendPlain(range, font)   // renderer unavailable → keep raw `$…$`
                 }
-            case .link(let range, _, _, _, _),
-                 .image(let range, _, _, _),
-                 .wikiLink(let range, _, _, _),
+            // mlisb: a link shows its text, as in the document; drawn whole, its address made
+            // the column at least that wide and pushed the table into scrolling.
+            case .link(_, _, _, _, let children):
+                let start = out.length
+                recurse(children, font)
+                out.addAttribute(.foregroundColor, value: theme.link,
+                                 range: NSRange(location: start, length: out.length - start))
+            case .wikiLink(_, let name, _, _):
+                out.append(NSAttributedString(string: ns.substring(with: name),
+                                              attributes: [.font: font, .foregroundColor: theme.link]))
+            case .image(let range, _, _, _),
                  .imageEmbed(let range, _, _):
                 appendPlain(range, font)
             }
