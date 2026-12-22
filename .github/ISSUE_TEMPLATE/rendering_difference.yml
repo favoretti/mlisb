@@ -11,7 +11,7 @@ body:
     attributes:
       label: mlisb version
       description: mlisb → About mlisb
-      placeholder: 0.1.23
+      placeholder: 0.1.24
     validations:
       required: true
   - type: textarea

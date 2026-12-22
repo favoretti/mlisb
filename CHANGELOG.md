@@ -6,6 +6,8 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.1.24] - 2026-12-22
+
 ### Changed
 
 - A table too wide for the text uses the free space on both sides of it, centred on the text, before
@@ -324,7 +326,8 @@ First release.
 - Settings for text size and line width.
 - Automatic updates, a Homebrew cask, and third-party license notices in the About window.
 
-[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.23...HEAD
+[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.24...HEAD
+[0.1.24]: https://github.com/favoretti/mlisb/compare/v0.1.23...v0.1.24
 [0.1.23]: https://github.com/favoretti/mlisb/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/favoretti/mlisb/compare/v0.1.20...v0.1.22
 [0.1.20]: https://github.com/favoretti/mlisb/compare/v0.1.19...v0.1.20
