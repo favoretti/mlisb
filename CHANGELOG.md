@@ -6,6 +6,12 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A link in a table shows only its text, as in the rest of the document. It showed its whole
+  Markdown source, address included, and a long address made the column that wide, so a table of
+  links scrolled sideways even in a wide window.
+
 ## [0.1.23] - 2026-12-16
 
 ### Fixed
