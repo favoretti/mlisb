@@ -35,7 +35,8 @@ Coding agents write a lot of Markdown: plans, architecture notes, changelogs, RE
 reading that output and fixing it on the spot.
 
 A file opens rendered, the way GitHub would show it. Click into a line to edit it, and the syntax
-appears only where the cursor is. The file on disk stays plain Markdown. Bytes you did not touch are
+appears only where the cursor is. A table stays a table when you click it, so you can copy from it;
+press Return to edit its Markdown. The file on disk stays plain Markdown. Bytes you did not touch are
 saved back exactly as they were, so `git diff` shows only your edits.
 
 It is a Mac app all the way down: native text editing, no Electron, no web view around your

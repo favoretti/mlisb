@@ -5,7 +5,7 @@ mlisb shows Markdown the way GitHub would, and lets you edit it in place. This p
 ## Reading and editing
 
 - Click into a line to edit it. The syntax shows only where the cursor is.
-- A click in a table selects there instead of showing its Markdown. Drag within a cell to select text, double-click for a word, triple-click for the whole cell, or drag across cells to select them. ⌘C copies text, or whole cells as a table that pastes into a spreadsheet or back into Markdown. Press Return, or right-click and choose **Edit as Markdown**, to show the table's Markdown with the cursor in that cell. Escape or an arrow key goes back to the text.
+- A click in a table selects there instead of showing its Markdown. Drag within a cell to select text, double-click for a word, triple-click for the whole cell, or drag across cells to select them. ⌘C copies text, or whole cells as a table that pastes into a spreadsheet or back into Markdown. To edit the table, press Return or right-click and choose **Edit as Markdown**: its Markdown shows with the cursor in that cell. Moving the cursor into the table with the arrow keys, or Source Mode (⌘/), shows it too. Escape or an arrow key goes back from a selected table to the text.
 - A diagram, formula or image shows its Markdown when you click it. Settings → Reading can make that a double-click instead.
 - **View → Source Mode** (⌘/) shows all the syntax at once.
 - **View → Line Numbers** (⌥⌘L) numbers each line of the file in the left margin; Settings → Reading has the same switch. The number beside a line is the one `mlisb file.md:42` opens, even where a paragraph's lines are shown joined.

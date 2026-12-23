@@ -6,16 +6,27 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Clicking a table no longer opens its Markdown.** A click now selects in the table, so you can
+  copy from it. To edit a table, do one of these:
+  - click a cell and press Return;
+  - right-click a cell and choose **Edit as Markdown**;
+  - move the cursor into the table with the arrow keys;
+  - or turn on Source Mode (⌘/) to see all the Markdown at once.
+
+  The Markdown opens with the cursor in the cell you were on and that cell's text selected.
+  Escape or an arrow key goes back from the selected table to the text.
+
 ### Added
 
-- Tables you can copy from. Clicking a table no longer turns it into Markdown: it selects there.
-  Drag within a cell to select text, double-click for a word, triple-click for the whole cell, or
-  drag across cells to select them. ⌘C copies text, or whole cells as a Markdown table, an HTML
-  table and tab-separated text, so they paste as a table into a spreadsheet. Right-click offers
+- Tables you can copy from. Drag within a cell to select text, double-click for a word,
+  triple-click for the whole cell, or drag across cells to select them; Shift-click extends.
+  ⌘C copies text, or whole cells as a Markdown table, an HTML table and tab-separated text, so
+  they paste as a table into a spreadsheet or back into a Markdown file. Right-click offers
   Look Up, Copy, Select All Cells and Edit as Markdown.
-- Return, or Edit as Markdown, shows the table's Markdown with the cursor in the cell you were on
-  and its text selected. Escape or an arrow key goes back to the text.
-- Settings → Reading → Show the Markdown of a diagram, formula or image on: Click or Double-click.
+- Settings → Reading → **Show the Markdown of a diagram, formula or image on**: Click (as
+  before) or Double-click.
 
 ## [0.1.24] - 2026-12-22
 
