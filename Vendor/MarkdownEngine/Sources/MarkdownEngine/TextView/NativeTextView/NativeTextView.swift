@@ -180,6 +180,8 @@ final class NativeTextView: NSTextView {
     var wideTableOverlays: [Int: WideTableOverlay] = [:]
     /// Persisted horizontal scroll offset per wide table; survives restyles.
     var tableHorizontalScrollOffsets: [Int: CGFloat] = [:]
+    /// mlisb: the view over each table drawn by its line, near the viewport; keyed by table id.
+    var tableCellOverlays: [Int: TableCellsView] = [:]
 
     /// While Writing Tools slide the text below an edit into place: the rest of the
     /// edited paragraph; fragments from its end on are not drawn (`NativeTextView+WritingTools`).

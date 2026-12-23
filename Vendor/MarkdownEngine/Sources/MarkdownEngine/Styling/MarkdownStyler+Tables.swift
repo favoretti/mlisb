@@ -412,6 +412,8 @@ extension MarkdownStyler {
                     sourceID: computedSourceID
                 )
                 : .collapsedSource(markerTexts: [])
+            // mlisb: a view over the table finds it by this id (see TableCellsView).
+            attrs.append((token.range, [.renderedTableID: computedSourceID]))
             _ = appendRenderedStandaloneBlock(
                 for: token,
                 rawContent: source,
@@ -854,8 +856,34 @@ extension MarkdownStyler {
         let writingDirection = tableWritingDirection(table)
         let headerFill = mutedColor(alpha: 0.08)
 
+        // mlisb: each cell as drawn, kept with the image so a view over the table can select its text.
+        func aligned(_ s: NSAttributedString, col: Int) -> NSAttributedString {
+            // Align via NSParagraphStyle; word-wrap fills the row height
+            // measured above (long words fall back to character breaks).
+            let paragraph = NSMutableParagraphStyle()
+            switch alignments[col] {
+            case .left:   paragraph.alignment = .left
+            case .center: paragraph.alignment = .center
+            case .right:  paragraph.alignment = .right
+            }
+            paragraph.lineBreakMode = .byWordWrapping
+            paragraph.baseWritingDirection = writingDirection
+            let out = NSMutableAttributedString(attributedString: s)
+            out.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: out.length))
+            return out
+        }
+        let empty = NSAttributedString()
+        let grid: [[NSAttributedString]] = ([headerCells] + bodyCells).map { row in
+            (0..<columnCount).map { col in aligned(col < row.count ? row[col] : empty, col: col) }
+        }
+        let geometry = TableGeometry(
+            size: size, columnLeft: columnLeft, rowTop: rowTop, columnWidths: columnWidths,
+            rowContentHeights: rowContentHeights, cellHPadding: cellHPadding, cellVPadding: cellVPadding,
+            borderWidth: borderWidth, cells: grid, alignments: alignments
+        )
+
         // Flipped image so AppKit handles the y-flip; a manual transform mirror would flip glyphs too.
-        let image = NSImage(size: size, flipped: true) { _ in
+        let image = TableImage(size: size, flipped: true) { _ in
             // Header row fill
             headerFill.setFill()
             NSBezierPath(rect: NSRect(
@@ -891,46 +919,14 @@ extension MarkdownStyler {
             }
             separators.stroke()
 
-            func drawCell(_ s: NSAttributedString, col: Int, row: Int) {
-                guard col < columnCount else { return }
-                let cellLeft = columnLeft[col] + cellHPadding
-                let cellRight = columnLeft[col + 1] - borderWidth - cellHPadding
-                let cellContentWidth = cellRight - cellLeft
-                // Align via NSParagraphStyle; word-wrap fills the row height
-                // measured above (long words fall back to character breaks).
-                let paragraph = NSMutableParagraphStyle()
-                switch alignments[col] {
-                case .left:   paragraph.alignment = .left
-                case .center: paragraph.alignment = .center
-                case .right:  paragraph.alignment = .right
-                }
-                paragraph.lineBreakMode = .byWordWrapping
-                paragraph.baseWritingDirection = writingDirection
-                let aligned = NSMutableAttributedString(attributedString: s)
-                aligned.addAttribute(
-                    .paragraphStyle,
-                    value: paragraph,
-                    range: NSRange(location: 0, length: aligned.length)
-                )
-                let drawRect = NSRect(
-                    x: cellLeft,
-                    y: rowTop[row] + cellVPadding,
-                    width: cellContentWidth,
-                    height: rowContentHeights[row]
-                )
-                aligned.draw(with: drawRect, options: [.usesLineFragmentOrigin], context: nil)
-            }
-
-            for (col, cell) in headerCells.enumerated() {
-                drawCell(cell, col: col, row: 0)
-            }
-            for (rowIdx, row) in bodyCells.enumerated() {
-                for (col, cell) in row.enumerated() {
-                    drawCell(cell, col: col, row: rowIdx + 1)
+            for row in 0..<geometry.rowCount {
+                for col in 0..<geometry.columnCount {
+                    geometry.drawText(row: row, col: col)
                 }
             }
             return true
         }
+        image.geometry = geometry
         return (image, profile)
     }
 

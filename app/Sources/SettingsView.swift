@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("textSize") private var textSize = ReadingSettings.defaultSize
     @AppStorage("lineWidth") private var lineWidth = LineWidth.medium
     @AppStorage("showLineNumbers") private var showLineNumbers = false
+    @AppStorage("revealOnDoubleClick") private var revealOnDoubleClick = false
     @State private var reopensWindows = Session.reopensWindows
     @AppStorage("openIn") private var openIn = OpenIn.tab
     @AppStorage("tabLayout") private var tabLayout = TabLayout.top
@@ -34,6 +35,10 @@ struct SettingsView: View {
                     ForEach(LineWidth.allCases) { Text($0.label).tag($0) }
                 }
                 Toggle("Show line numbers", isOn: $showLineNumbers)
+                Picker("Show the Markdown of a diagram, formula or image on", selection: $revealOnDoubleClick) {
+                    Text("Click").tag(false)
+                    Text("Double-click").tag(true)
+                }
             }
             SetupSettings()
 #if canImport(Sparkle)

@@ -576,6 +576,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         // and no rebuild is needed for it to take effect.
         context.coordinator.onOpenLink = onOpenLink  // mlisb
         textView.configuration.lists = configuration.lists
+        textView.configuration.revealsRenderedBlocksOnDoubleClick = configuration.revealsRenderedBlocksOnDoubleClick  // mlisb
         context.coordinator.configuration.lists = configuration.lists
         // mlisb: a flip restyles in place; no rebuild, undo stack kept.
         if context.coordinator.configuration.revealAllSyntax != configuration.revealAllSyntax {
