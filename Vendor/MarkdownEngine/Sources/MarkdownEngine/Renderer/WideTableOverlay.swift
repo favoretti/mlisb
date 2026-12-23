@@ -592,8 +592,9 @@ extension NativeTextView {
     }
 
     /// mlisb: a table drawn by its line (one that fits the column) gets a view over it that makes
-    /// its cells selectable, as a wide table's overlay does. Spanning the column, it also takes
-    /// a click beside the table, which would otherwise put the caret in the table's source.
+    /// its cells selectable, as a wide table's overlay does. It takes clicks on the table only:
+    /// a click beside it reaches the line and puts the caret in the table's source, a deliberate
+    /// shortcut to the Markdown.
     private func updateTableCellOverlays(in searchRange: NSRange, column: CGFloat) {
         guard let storage = textStorage, let bridge = layoutBridge, let container = bridge.firstTextContainer else { return }
         var seen: Set<Int> = []
