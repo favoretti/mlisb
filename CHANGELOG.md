@@ -6,6 +6,8 @@ What changed in each released version of mlisb, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.1.25] - 2026-12-23
+
 ### Changed
 
 - **Clicking a table no longer opens its Markdown.** A click now selects in the table, so you can
@@ -348,7 +350,8 @@ First release.
 - Settings for text size and line width.
 - Automatic updates, a Homebrew cask, and third-party license notices in the About window.
 
-[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.24...HEAD
+[Unreleased]: https://github.com/favoretti/mlisb/compare/v0.1.25...HEAD
+[0.1.25]: https://github.com/favoretti/mlisb/compare/v0.1.24...v0.1.25
 [0.1.24]: https://github.com/favoretti/mlisb/compare/v0.1.23...v0.1.24
 [0.1.23]: https://github.com/favoretti/mlisb/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/favoretti/mlisb/compare/v0.1.20...v0.1.22
