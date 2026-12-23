@@ -28,6 +28,8 @@ reader we test with.
 
 - Mermaid and D2 diagrams and math formulas are drawn as pictures, and VoiceOver does not describe
   them yet. Source mode (⌘/), or placing the caret inside the block, shows their text.
+- A table is drawn as a picture too. VoiceOver reads its cells one by one, as plain text without
+  their row and column; Source mode (⌘/) shows the table's Markdown.
 - Task-list checkboxes and note icons have no spoken label of their own.
 - Increase Contrast, Reduce Transparency and Reduce Motion have not been checked systematically.
 - The app has not had a full VoiceOver audit. The tab bar and the text view have had fixes, the

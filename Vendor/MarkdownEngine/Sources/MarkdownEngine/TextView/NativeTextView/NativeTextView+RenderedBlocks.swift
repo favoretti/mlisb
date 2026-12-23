@@ -59,3 +59,38 @@ public extension NSTextView {
         return out
     }
 }
+
+extension NativeTextView {
+    /// mlisb: with `revealsRenderedBlocksOnDoubleClick`, a single click on a diagram, formula or
+    /// image drawn in place of its source leaves the caret where it is, and a double click puts it
+    /// at the start of the source, which shows it. Returns whether the click was handled.
+    func revealRenderedBlockOnDoubleClick(event: NSEvent) -> Bool {
+        guard configuration.revealsRenderedBlocksOnDoubleClick,
+              event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+              let block = renderedBlock(at: convert(event.locationInWindow, from: nil)) else { return false }
+        window?.makeFirstResponder(self)
+        if event.clickCount >= 2 {
+            setSelectedRange(NSRange(location: block.location, length: 0))
+        }
+        return true
+    }
+
+    /// The source of the diagram, formula or image drawn under `point`; tables are left out.
+    func renderedBlock(at point: CGPoint) -> NSRange? {
+        guard let storage = textStorage, storage.length > 0 else { return nil }
+        let index = min(max(0, characterIndexForInsertion(at: point)), storage.length - 1)
+        let near = (storage.string as NSString).paragraphRange(for: NSRange(location: index, length: 0))
+        let window = NSUnionRange(
+            NSRange(location: max(0, near.location - 1), length: 0),
+            NSRange(location: min(storage.length, NSMaxRange(near) + 1), length: 0)
+        )
+        for block in renderedBlockFrames(in: window) where block.frame.contains(point) {
+            var isTable = false
+            storage.enumerateAttribute(.renderedTableID, in: block.source, options: []) { value, _, stop in
+                if value != nil { isTable = true; stop.pointee = true }
+            }
+            if !isTable { return block.source }
+        }
+        return nil
+    }
+}

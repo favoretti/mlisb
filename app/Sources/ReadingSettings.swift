@@ -1,6 +1,7 @@
 import CoreGraphics
 
-/// Reader preferences, stored in UserDefaults as `textSize` (Int), `lineWidth` (raw value) and `showLineNumbers` (Bool).
+/// Reader preferences, stored in UserDefaults as `textSize` (Int), `lineWidth` (raw value), `showLineNumbers` and
+/// `revealOnDoubleClick` (Bool).
 enum ReadingSettings {
     static let sizes = 12...24
     static let defaultSize = 16

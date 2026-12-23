@@ -35,7 +35,9 @@ final class WideTableOverlay: NSScrollView {
     let sourceID: Int
 
     /// Document index of the table anchor; click on image moves caret here.
-    var anchorTextLocation: Int
+    var anchorTextLocation: Int {
+        didSet { cellsView.anchorTextLocation = anchorTextLocation }  // mlisb
+    }
 
     /// Weak parent ref for offset persistence + caret forwarding.
     weak var ownerTextView: NativeTextView?
@@ -49,15 +51,22 @@ final class WideTableOverlay: NSScrollView {
     }
 
     private let tableImageView: WideTableImageView
+    /// mlisb: makes the cells selectable; over the image, so it takes the clicks.
+    let cellsView: TableCellsView
 
     init(sourceID: Int, image: NSImage, ownerTextView: NativeTextView, anchorLocation: Int) {
         self.sourceID = sourceID
         self.anchorTextLocation = anchorLocation
         self.ownerTextView = ownerTextView
         self.tableImageView = WideTableImageView(frame: CGRect(origin: .zero, size: image.size))
+        self.cellsView = TableCellsView(tableID: sourceID, image: image, ownerTextView: ownerTextView,
+                                        anchorLocation: anchorLocation)
         tableImageView.image = image
         tableImageView.imageScaling = .scaleNone
         tableImageView.imageAlignment = .alignTopLeft
+        cellsView.frame = tableImageView.bounds
+        cellsView.autoresizingMask = [.width, .height]
+        tableImageView.addSubview(cellsView)
 
         super.init(frame: .zero)
 
@@ -133,6 +142,7 @@ final class WideTableOverlay: NSScrollView {
             tableImageView.image = image
             tableImageView.frame = CGRect(origin: .zero, size: image.size)
         }
+        cellsView.update(image: image)  // mlisb
     }
 
     /// mlisb: an NSImage keeps the bitmap it was last drawn as (8 bytes a pixel under a
@@ -318,6 +328,12 @@ extension NativeTextView {
                   storage.attribute(.scrollableBlockSourceID, at: location, effectiveRange: nil) as? Int == sourceID
             else { return false }
         }
+        for (id, view) in tableCellOverlays {  // mlisb
+            let location = view.anchorTextLocation
+            guard location >= 0, location < length,
+                  storage.attribute(.renderedTableID, at: location, effectiveRange: nil) as? Int == id
+            else { return false }
+        }
         for range in restyled {
             let clamped = NSIntersectionRange(range, NSRange(location: 0, length: length))
             guard let start = content.location(content.documentRange.location, offsetBy: clamped.location),
@@ -366,6 +382,7 @@ extension NativeTextView {
     /// mlisb: has each overlay check its place in the coming layout pass (`WideTableOverlay.layout`).
     private func realignWideTableOverlaysAfterLayout() {
         for (_, overlay) in wideTableOverlays { overlay.needsLayout = true }
+        for (_, view) in tableCellOverlays { view.needsLayout = true }  // mlisb
     }
 
     /// mlisb: puts `overlay` on the line its anchor is laid out at now. Only the vertical
@@ -569,8 +586,72 @@ extension NativeTextView {
         }
 
         removeWideTableOverlays(keeping: seenSourceIDs, from: host)
+        updateTableCellOverlays(in: searchRange, column: pinnedTextWidth ?? containerWidth)
         // mlisb: the layout pass that follows may still move the lines.
         realignWideTableOverlaysAfterLayout()
+    }
+
+    /// mlisb: a table drawn by its line (one that fits the column) gets a view over it that makes
+    /// its cells selectable, as a wide table's overlay does. Spanning the column, it also takes
+    /// a click beside the table, which would otherwise put the caret in the table's source.
+    private func updateTableCellOverlays(in searchRange: NSRange, column: CGFloat) {
+        guard let storage = textStorage, let bridge = layoutBridge, let container = bridge.firstTextContainer else { return }
+        var seen: Set<Int> = []
+        storage.enumerateAttribute(.scrollableBlockFullRange, in: searchRange, options: []) { value, anchor, _ in
+            guard value != nil, anchor.length > 0,
+                  storage.attribute(.scrollableBlockSourceID, at: anchor.location, effectiveRange: nil) == nil,
+                  let id = storage.attribute(.renderedTableID, at: anchor.location, effectiveRange: nil) as? Int,
+                  let image = storage.attribute(.latexImage, at: anchor.location, effectiveRange: nil) as? NSImage,
+                  let picture = renderedBlockFrames(in: NSRange(location: anchor.location, length: 1)).first?.frame
+            else { return }
+            let line = bridge.boundingRect(forCharacterRange: NSRange(location: anchor.location, length: 1), in: container)
+            seen.insert(id)
+            let frame = CGRect(x: picture.minX, y: picture.minY, width: max(picture.width, column), height: picture.height)
+            let view: TableCellsView
+            if let existing = tableCellOverlays[id] {
+                view = existing
+            } else {
+                view = TableCellsView(tableID: id, image: image, ownerTextView: self, anchorLocation: anchor.location)
+                addSubview(view)
+                tableCellOverlays[id] = view
+            }
+            if !view.frame.equalTo(frame) { view.frame = frame }
+            view.anchorTextLocation = anchor.location
+            view.verticalOffset = picture.minY - (textContainerOrigin.y + line.minY)
+            view.update(image: image)
+        }
+        removeTableCellOverlays(keeping: seen)
+    }
+
+    private func removeTableCellOverlays(keeping kept: Set<Int>) {
+        for (id, view) in tableCellOverlays where !kept.contains(id) {
+            keepKeyboard(from: view)
+            view.removeFromSuperview()
+            tableCellOverlays.removeValue(forKey: id)
+        }
+    }
+
+    /// mlisb: a table's view that goes while it has the keyboard (its table now shows its
+    /// source, or left the band) hands the keyboard back to the text view.
+    private func keepKeyboard(from view: NSView) {
+        guard let responder = window?.firstResponder as? NSView, responder === view || responder.isDescendant(of: view)
+        else { return }
+        window?.makeFirstResponder(self)
+    }
+
+    /// mlisb: puts a table's cell view on the line its anchor is laid out at now.
+    func alignTableCellsOverlay(_ view: TableCellsView) {
+        guard let storage = textStorage, let bridge = layoutBridge,
+              let container = bridge.firstTextContainer else { return }
+        let location = view.anchorTextLocation
+        guard location >= 0, location < storage.length,
+              storage.attribute(.renderedTableID, at: location, effectiveRange: nil) as? Int == view.tableID
+        else { return }
+        let anchorRect = bridge.boundingRect(forCharacterRange: NSRange(location: location, length: 1), in: container)
+        guard !anchorRect.isEmpty else { return }
+        let y = textContainerOrigin.y + anchorRect.minY + view.verticalOffset
+        guard abs(view.frame.minY - y) > 0.01 else { return }
+        view.setFrameOrigin(NSPoint(x: view.frame.minX, y: y))
     }
 
     /// mlisb: a table drawn by its layout fragment keeps a bitmap just as one in an overlay
@@ -599,6 +680,7 @@ extension NativeTextView {
     /// horizontal offset for the one that replaces it and gives up the table's pixels.
     private func removeWideTableOverlays(keeping kept: Set<Int>, from host: NSView?) {
         for (sourceID, overlay) in wideTableOverlays where !kept.contains(sourceID) {
+            keepKeyboard(from: overlay)  // mlisb
             host?.setNeedsDisplay(overlay.frame)
             let offset = overlay.horizontalOffset
             tableHorizontalScrollOffsets[sourceID] = offset > 0 ? offset : nil
@@ -611,10 +693,12 @@ extension NativeTextView {
     /// Drop all overlays synchronously (file switch path).
     func removeAllWideTableOverlays() {
         for (_, overlay) in wideTableOverlays {
+            keepKeyboard(from: overlay)  // mlisb
             overlay.removeFromSuperview()
             overlay.releaseImage()
         }
         wideTableOverlays.removeAll()
+        removeTableCellOverlays(keeping: [])  // mlisb
         // mlisb: the next document's first reconcile runs at once, as on load.
         wideTableOverlayState.reconciledBand = .null
         wideTableOverlayState.releaseTableBitmaps()

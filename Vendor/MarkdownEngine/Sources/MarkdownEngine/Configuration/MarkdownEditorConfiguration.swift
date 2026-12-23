@@ -53,6 +53,9 @@ public struct MarkdownEditorConfiguration: Sendable {
     /// mlisb: how far such a table may also run into the margin on the column's left. A table
     /// that fits once it does is centred on the column; one that does not still scrolls.
     public var wideTableLeadingOverflow: CGFloat = 0
+    /// mlisb: a diagram, formula or image drawn in place of its source shows the source on a double
+    /// click instead of a single one. (A table shows its source on request; see `TableCellsView`.)
+    public var revealsRenderedBlocksOnDoubleClick = false
     /// Whether table images reflow at every width change during live window resize.
     /// Set to false to retain their images while dragging and reflow synchronously
     /// when resizing ends, including any final width delivered by the host afterward.

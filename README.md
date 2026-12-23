@@ -131,6 +131,10 @@ It adds one hook, keeps everything else in the file and saves the old file next 
   the number beside a line is the one `mlisb file.md:N` opens.
 - **Paragraphs wrap to the window**, as on GitHub, even when the file was wrapped by hand. The file
   keeps its own line breaks, and Source Mode shows them.
+- **Tables you can copy from.** Click a table to select text in a cell, or drag across cells to
+  select them; ⌘C copies text, or whole cells as a Markdown table, an HTML table and tab-separated
+  text, so they paste as a table into a spreadsheet. Return, or right-click → Edit as Markdown, shows
+  the table's Markdown with the cursor in that cell.
 - **Wide tables and code blocks** spread into the free space beside the text before they wrap or scroll.
   A table uses the margins on both sides, centred on the text (only the right one while line numbers
   are shown); a code block uses the right one.
@@ -161,6 +165,7 @@ It adds one hook, keeps everything else in the file and saves the old file next 
 | Reading | Text size | 12 to 24 points. |
 | Reading | Line width | Narrow, Medium (the default), Wide, or Full width to use the whole window. |
 | Reading | Show line numbers | Numbers each line of the file in the left margin, as View → Line Numbers (⌥⌘L) does. Off by default. |
+| Reading | Show the Markdown of a diagram, formula or image on | Click (the default) or Double-click. |
 | Setup | Default app for Markdown files | Make Default opens every Markdown file with mlisb. |
 | Setup | Command line tool | Shows where `mlisb` is installed, or how to install it. |
 | Setup | Coding agents | Copies the `mlisb hook install` command. |

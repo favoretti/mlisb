@@ -14,6 +14,7 @@ struct EditorPane: View {
     @AppStorage("textSize") private var textSize = ReadingSettings.defaultSize
     @AppStorage("lineWidth") private var lineWidth = LineWidth.medium
     @AppStorage("showLineNumbers") private var showLineNumbers = false
+    @AppStorage("revealOnDoubleClick") private var revealOnDoubleClick = false
     @State private var lineDigits = 1
     @State private var showFind = false
     @State private var inspectorShown: Bool
@@ -105,6 +106,7 @@ struct EditorPane: View {
         config.textInsets = TextInsets(horizontal: inset, vertical: 12)
         config.wideTableOverflow = ReadingSettings.wideOverflow(inset: inset)
         config.wideTableLeadingOverflow = ReadingSettings.wideLeadingOverflow(inset: inset, gutter: gutter)
+        config.revealsRenderedBlocksOnDoubleClick = revealOnDoubleClick
         // Nothing may change what the user typed.
         config.lists.arrowReplacementEnabled = false
         config.spellChecking.automaticQuoteSubstitution = false
